@@ -61,7 +61,7 @@ def test_end_to_end_flows():
             # SPA page loads
             spa = admin_client.get("/student")
             assert spa.status_code == 200
-            assert "Sparkscrew" in spa.text
+            assert "Sparkcrew" in spa.text
 
             # 2. Unauthenticated protections
             assert emp_client.get("/api/employer/applications").status_code == 401
