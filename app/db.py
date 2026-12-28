@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from typing import Iterator
 
 from app.config import ADMIN_EMAIL, ADMIN_PASSWORD, DB_PATH, DEFAULT_STUDENT_CAP, SEED_DEMO_DATA
 from app.security import FieldCipher, hash_password
+from app.turso import TursoConnection
 
 
 def utc_now() -> str:
@@ -146,7 +148,22 @@ CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_logs(target_user_id, create
 """
 
 
-def connect_db(db_path: Path = DB_PATH) -> sqlite3.Connection:
+def is_turso_configured() -> bool:
+    return bool(
+        os.environ.get("TURSO_DATABASE_URL", "").strip()
+        and os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+    )
+
+
+def connect_db(db_path: Path = DB_PATH):
+    """Connects to permanent Turso cloud DB when env vars are set, else local SQLite."""
+    turso_url = os.environ.get("TURSO_DATABASE_URL", "").strip()
+    turso_token = os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+    if turso_url and turso_token:
+        conn = TursoConnection(turso_url, turso_token)
+        conn.execute("PRAGMA foreign_keys = ON;")
+        return conn
+
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), timeout=10.0, isolation_level=None)
     conn.row_factory = sqlite3.Row

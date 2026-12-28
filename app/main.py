@@ -390,10 +390,12 @@ def _csv_safe(value: Any) -> str:
 # ---------------------------------------------------------------------------
 
 async def api_health(request: Request):
+    from app.db import is_turso_configured
     return JSONResponse(
         {
             "status": "ok",
             "service": "sparkscrew",
+            "database": "turso-persistent" if is_turso_configured() else "sqlite-local",
             "encryption": "AES-256-GCM",
             "password_kdf": "scrypt",
             "timestamp": utc_now(),
