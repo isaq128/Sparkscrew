@@ -134,8 +134,26 @@ def test_end_to_end_flows():
             assert r.status_code == 201, r.text
             job_id = r.json()["job"]["id"]
 
-            # Public jobs listing must NOT leak employer phone
-            pub_jobs = stu1_client.get("/api/jobs").json()["jobs"]
+            # Public jobs listing MUST be locked behind login (401)
+            assert stu1_client.get("/api/jobs").status_code == 401
+            pub_stats = stu1_client.get("/api/stats").json()
+            assert pub_stats["open_jobs_count"] is None
+            assert pub_stats["waitlist_open"] is False
+
+            # Waitlist MUST be locked (403) while student spots remain open!
+            wl_early = stu2_client.post(
+                "/api/waitlist",
+                json={
+                    "full_name": "Too Early",
+                    "email": "early@stu.test",
+                    "area": "Koramangala",
+                    "fee_acknowledged": True,
+                },
+            )
+            assert wl_early.status_code == 403 and wl_early.json()["code"] == "WAITLIST_CLOSED"
+
+            # Logged-in employer/student can view jobs, without leaking employer phone
+            pub_jobs = emp_client.get("/api/jobs").json()["jobs"]
             assert len(pub_jobs) == 1
             assert "98450" not in str(pub_jobs[0])
 

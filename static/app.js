@@ -195,7 +195,8 @@
 
   async function loadRouteData() {
     try {
-      if (state.route === '/jobs' || (state.route === '/student' && state.studentTab === 'shifts')) await fetchJobs();
+      if (state.route === '/jobs' && state.user) await fetchJobs();
+      if (state.route === '/student' && state.user?.role === 'student' && state.studentTab === 'shifts') await fetchJobs();
       if (state.route === '/student' && state.user?.role === 'student') {
         state.profileSkills = [...(state.user.skills || [])];
         const [apps, notifs] = await Promise.all([api('/api/student/applications'), api('/api/notifications')]);
@@ -232,9 +233,10 @@
   function renderTopbar() {
     const u = state.user;
     const unread = u?.unread_notifications || 0;
+    const waitlistOpen = Boolean(state.stats?.cap_reached);
     const nav = u
-      ? [['/jobs', 'Jobs'], ['/how-it-works', 'How it works'], ['/waitlist', 'Waitlist'], ['/security', 'Safety']]
-      : [['/', 'Home'], ['/jobs', 'Jobs'], ['/how-it-works', 'How it works'], ['/waitlist', 'Waitlist'], ['/security', 'Safety']];
+      ? [['/jobs', 'Jobs'], ...(waitlistOpen ? [['/waitlist', 'Waitlist']] : []), ['/security', 'Safety']]
+      : [['/', 'Home'], ['/jobs', 'Jobs'], ['/how-it-works', 'How it works'], ...(waitlistOpen ? [['/waitlist', 'Waitlist']] : []), ['/security', 'Safety']];
     if (u?.role === 'student') nav.unshift(['/student', 'Student Hub']);
     if (u?.role === 'employer') nav.unshift(['/employer', 'Employer Hub']);
     if (u?.role === 'admin') nav.unshift(['/admin', 'Admin']);
@@ -515,8 +517,8 @@
           </div>
 
           <button class="bento-tile tile-pink" data-nav="/jobs" style="text-align:left">
-            <span class="tile-kicker">${icon('search')} ${esc(s.open_jobs_count)} live</span>
-            <div class="tile-big-label">Browse shifts &amp; filters ${icon('arrowRight')}</div>
+            <span class="tile-kicker">${icon('lock')} ${state.user ? 'Open feed' : 'Members only'}</span>
+            <div class="tile-big-label">${state.user ? `Browse shifts ${icon('arrowRight')}` : `Log in to unlock shifts ${icon('arrowRight')}`}</div>
           </button>
 
           <button class="bento-tile tile-sky" data-nav="/how-it-works" style="text-align:left">
@@ -543,8 +545,30 @@
     document.getElementById('home-jobs-cta')?.addEventListener('click', () => navigate('/jobs'));
   }
 
-  // ---------------- DEDICATED /jobs PAGE ----------------
+  // ---------------- DEDICATED /jobs PAGE (Locked until login!) ----------------
   function viewJobsPage() {
+    if (!state.user) {
+      const s = state.stats || { student_count: 0, student_cap: 100, spots_left: 100, cap_reached: false };
+      return `
+        <div class="container page-pad">
+          <div class="panel" style="max-width:620px;margin:24px auto;text-align:center;background:var(--pink-soft)">
+            <div class="empty-icon">${icon('lock', 'icon icon-lg')}</div>
+            <span class="pill pill-amber">Members Only</span>
+            <h1 class="mt-12" style="font-size:2rem">Sign in to unlock open shifts</h1>
+            <p class="mt-12" style="font-weight:500;color:var(--text-2)">
+              To protect local stores and students, live shift availability, pay, and locations are visible only after you create an account.
+              ${s.cap_reached
+                ? ` All ${esc(s.student_cap)} free Batch 1 spots are full — join the Batch 2 waitlist!`
+                : ` <strong>${esc(s.spots_left)} of ${esc(s.student_cap)}</strong> free student spots are still open!`}
+            </p>
+            <div class="flex-gap mt-20" style="justify-content:center">
+              <button class="btn btn-primary btn-lg" id="jobs-lock-signup">${s.cap_reached ? 'Join waitlist' : 'Sign up free'}</button>
+              <button class="btn btn-white btn-lg" data-nav="/login">Log in</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
     const s = state.stats || { employer_count: 0 };
     return `
       <div class="container page-pad">
@@ -635,6 +659,7 @@
       else { state.authRole = 'employer'; navigate('/signup'); }
     };
     document.getElementById('jobs-post-btn')?.addEventListener('click', goEmp);
+    document.getElementById('jobs-lock-signup')?.addEventListener('click', goStu);
     document.getElementById('empty-post-btn')?.addEventListener('click', goEmp);
     document.getElementById('empty-stu-btn')?.addEventListener('click', goStu);
     document.getElementById('hero-search-form')?.addEventListener('submit', async (e) => {
@@ -857,17 +882,36 @@
     }
   }
 
-  // ---------------- WAITLIST ----------------
+  // ---------------- WAITLIST (Locked until all 100 spots fill up!) ----------------
   function viewWaitlist() {
-    const s = state.stats || { student_count: 0, student_cap: 100, waitlist_count: 0 };
+    const s = state.stats || { student_count: 0, student_cap: 100, spots_left: 100, cap_reached: false, waitlist_count: 0 };
     const pct = Math.min(100, Math.round((s.student_count / Math.max(1, s.student_cap)) * 100));
+    if (!s.cap_reached) {
+      return `
+        <div class="container page-pad">
+          <div class="panel" style="max-width:620px;margin:24px auto;text-align:center;background:var(--butter-soft)">
+            <div class="empty-icon" style="background:var(--lime)">${icon('lock', 'icon icon-lg')}</div>
+            <span class="pill pill-green">Batch 1 Still Open</span>
+            <h1 class="mt-12" style="font-size:2rem">Waitlist opens after ${esc(s.student_cap)} spots fill up</h1>
+            <p class="mt-12" style="font-weight:500;color:var(--text-2)">
+              Good news — you don't need to wait! There are still <strong>${esc(s.spots_left)} free student spots</strong> left in Batch 1 (${esc(s.student_count)} / ${esc(s.student_cap)} filled).
+            </p>
+            <div class="progress-track mt-16" style="max-width:380px;margin-left:auto;margin-right:auto;background:#fff"><div class="progress-fill" style="width:${pct}%"></div></div>
+            <div class="flex-gap mt-20" style="justify-content:center">
+              <button class="btn btn-primary btn-lg" data-nav="/signup">Grab a free spot now ${icon('arrowRight')}</button>
+              <button class="btn btn-white btn-lg" data-nav="/login">Log in</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
     return `
       <div class="container page-pad">
         <div class="auth-grid">
           <div class="panel">
             <span class="pill pill-amber">Batch 2 Priority Waitlist</span>
             <h2 class="mt-12">Reserve your spot for Batch 2</h2>
-            <p class="small muted mt-8">Grab your spot in the first ${esc(s.student_cap)} free! After Batch 1 fills up, Batch 2 will cost a minimal fee. Nothing is charged today.</p>
+            <p class="small muted mt-8">All ${esc(s.student_cap)} free Batch 1 spots are full! Batch 2 will cost a minimal fee. Nothing is charged today.</p>
             <form id="waitlist-form" class="form-grid mt-16">
               <div class="form-row">
                 <div class="field"><label>Full name</label><input class="input" id="wl-name" required /></div>

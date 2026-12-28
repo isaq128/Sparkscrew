@@ -436,7 +436,12 @@ async def api_stats(request: Request):
         cap = get_student_cap(conn)
         student_count = get_student_count(conn)
         waitlist_count = conn.execute("SELECT COUNT(*) AS c FROM waitlist").fetchone()["c"]
-        open_jobs = conn.execute("SELECT COUNT(*) AS c FROM jobs WHERE status = 'open'").fetchone()["c"]
+        user, _ = _get_session(request, conn)
+        open_jobs = (
+            conn.execute("SELECT COUNT(*) AS c FROM jobs WHERE status = 'open'").fetchone()["c"]
+            if user
+            else None
+        )
         employer_count = conn.execute(
             "SELECT COUNT(*) AS c FROM users WHERE role = 'employer'"
         ).fetchone()["c"]
@@ -446,8 +451,9 @@ async def api_stats(request: Request):
                 "student_cap": cap,
                 "spots_left": max(0, cap - student_count),
                 "cap_reached": student_count >= cap,
+                "waitlist_open": student_count >= cap,
                 "waitlist_count": int(waitlist_count),
-                "open_jobs_count": int(open_jobs),
+                "open_jobs_count": int(open_jobs) if open_jobs is not None else None,
                 "employer_count": int(employer_count),
                 "waitlist_fee_inr": WAITLIST_FEE_INR,
                 "success_fee_percent": SUCCESS_FEE_PERCENT,
@@ -886,6 +892,14 @@ async def api_own_id_photo(request: Request):
 async def api_list_jobs(request: Request):
     conn = _db(request)
     try:
+        user, err = _require_auth(request, conn)
+        if err:
+            return _json_error(
+                "Please sign up or log in to view available shifts.",
+                status=401,
+                code="UNAUTHENTICATED",
+            )
+
         params = request.query_params
         q = params.get("q", "").strip().lower()
         area = params.get("area", "").strip()
@@ -1863,6 +1877,16 @@ async def api_join_waitlist(request: Request):
 
     conn = _db(request)
     try:
+        cap = get_student_cap(conn)
+        current_students = get_student_count(conn)
+        if current_students < cap:
+            return _json_error(
+                f"Waitlist isn't open yet — {cap - current_students} of {cap} free student spots are still available! Sign up directly instead.",
+                status=403,
+                code="WAITLIST_CLOSED",
+                extra={"spots_left": cap - current_students, "student_cap": cap},
+            )
+
         existing = conn.execute("SELECT id FROM waitlist WHERE email = ?", (email,)).fetchone()
         if existing:
             pos = conn.execute(
