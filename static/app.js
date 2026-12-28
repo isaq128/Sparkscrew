@@ -1,4 +1,4 @@
-/* Sparkscrew — Marketplace SPA (Internshala / Apna / Snagajob / Instawork inspired) */
+/* Sparkcrew — Marketplace SPA (Internshala / Apna / Snagajob / Instawork inspired) */
 
 (() => {
   'use strict';
@@ -249,7 +249,7 @@
       <div class="container topbar-inner">
         <div class="brand" data-nav="/">
           <span class="brand-mark">${icon('zap')}</span>
-          <span>Sparkscrew</span>
+          <span>Sparkcrew</span>
         </div>
         <nav class="nav-links" aria-label="Main navigation">
           ${nav.map(([h, l]) => `<button class="nav-link ${state.route === h ? 'active' : ''}" data-nav="${h}">${esc(l)}</button>`).join('')}
@@ -278,7 +278,7 @@
           <div>
             <div class="brand" style="color:#fff" data-nav="/">
               <span class="brand-mark">${icon('zap')}</span>
-              <span>Sparkscrew</span>
+              <span>Sparkcrew</span>
             </div>
             <p class="mt-12" style="max-width:300px">Part-time and full-time shifts for students across Bengaluru, Karnataka.</p>
           </div>
@@ -307,7 +307,7 @@
           </div>
         </div>
         <div class="footer-bottom">
-          <span>© 2026 Sparkscrew · Bengaluru</span>
+          <span>© 2026 Sparkcrew · Bengaluru</span>
           <span>Encrypted with AES-256-GCM · DPDP-safe masked IDs</span>
         </div>
       </div>
@@ -688,7 +688,7 @@
         <div class="how-bento">
           <div class="flex-between">
             <div>
-              <h1>How Sparkscrew rolls</h1>
+              <h1>How Sparkcrew rolls</h1>
               <p class="small muted mt-8">Flip the switch depending on why you're here.</p>
             </div>
             <div class="role-switch">
@@ -755,7 +755,7 @@
       <div class="container page-pad">
         <div class="auth-grid">
           <div class="panel">
-            <h2>${isSignup ? 'Create your Sparkscrew account' : 'Welcome back'}</h2>
+            <h2>${isSignup ? 'Create your Sparkcrew account' : 'Welcome back'}</h2>
             <p class="small muted mt-8">${isSignup ? 'Join free as a student or local store owner.' : 'Sign in to continue to your dashboard.'}</p>
             ${isSignup ? `
               <div class="segmented">
@@ -793,7 +793,7 @@
               </form>
             `}
             <p class="small muted mt-16" style="text-align:center">
-              ${isSignup ? `Already have an account? <a href="#" data-nav="/login">Log in</a>` : `New to Sparkscrew? <a href="#" data-nav="/signup">Sign up</a>`}
+              ${isSignup ? `Already have an account? <a href="#" data-nav="/login">Log in</a>` : `New to Sparkcrew? <a href="#" data-nav="/signup">Sign up</a>`}
             </p>
           </div>
 
@@ -1037,11 +1037,11 @@
               <h3 class="mt-8">Pay ₹${esc(u.fee_due_inr)} (${esc(pctFee)}% of your ₹${esc(u.first_earning_inr)} first earning) to unlock more jobs</h3>
               <p class="small mt-8">${upi
                 ? `Send <strong>₹${esc(u.fee_due_inr)}</strong> to UPI: <strong class="mono">${esc(upi)}</strong>, then submit your UTR / transaction ref below.`
-                : `Send <strong>₹${esc(u.fee_due_inr)}</strong> to Sparkscrew UPI and enter your UTR / transaction ref below. We'll verify & unlock all jobs right away.`}</p>
+                : `Send <strong>₹${esc(u.fee_due_inr)}</strong> to Sparkcrew UPI and enter your UTR / transaction ref below. We'll verify & unlock all jobs right away.`}</p>
             </div>
           </div>
           ${u.fee_status === 'submitted'
-            ? `<div class="alert alert-amber mt-12"><strong>Payment submitted!</strong> Ref: <span class="mono">${esc(u.fee_utr)}</span>. Waiting for Sparkscrew admin confirmation to unlock your jobs.</div>`
+            ? `<div class="alert alert-amber mt-12"><strong>Payment submitted!</strong> Ref: <span class="mono">${esc(u.fee_utr)}</span>. Waiting for Sparkcrew admin confirmation to unlock your jobs.</div>`
             : `<form id="fee-utr-form" class="flex-gap mt-12">
                 <input class="input mono" id="fee-utr-input" required minlength="6" maxlength="40" placeholder="Enter UPI / UTR Transaction Ref" style="max-width:300px" />
                 <button type="submit" class="btn btn-ink btn-sm">Submit Payment Ref</button>
@@ -1361,7 +1361,7 @@
           <div><div class="small muted">${esc(app.job_title)}</div><h3>Mark Payment Done</h3></div>
           <button class="modal-close" data-close-modal aria-label="Close">${icon('x')}</button>
         </div>
-        <p class="small muted">Confirm how much you paid <strong>${esc(app.student.full_name)}</strong>. If this is their first job earning on Sparkscrew, new jobs lock until they pay the ${esc(pct)}% platform share.</p>
+        <p class="small muted">Confirm how much you paid <strong>${esc(app.student.full_name)}</strong>. If this is their first job earning on Sparkcrew, new jobs lock until they pay the ${esc(pct)}% platform share.</p>
         <form id="mark-paid-form" class="form-grid mt-16">
           <div class="field">
             <label>Amount paid to student (₹)</label>
@@ -1470,7 +1470,7 @@
     return `
       <div class="container page-pad">
         <div class="section-head">
-          <div><h1>Trust, privacy &amp; encryption</h1><p>How Sparkscrew protects students and local stores in Bengaluru.</p></div>
+          <div><h1>Trust, privacy &amp; encryption</h1><p>How Sparkcrew protects students and local stores in Bengaluru.</p></div>
         </div>
         <div class="two-col">
           <div class="panel">
@@ -1510,7 +1510,7 @@
       <div class="container page-pad">
         <div class="section-head">
           <div><h1>Founder Admin</h1><p>Manage your 100-student launch cap and waitlist queue.</p></div>
-          <a class="btn btn-white btn-sm" href="/api/admin/waitlist.csv" download="sparkscrew-waitlist.csv">${icon('download')} Export CSV</a>
+          <a class="btn btn-white btn-sm" href="/api/admin/waitlist.csv" download="sparkcrew-waitlist.csv">${icon('download')} Export CSV</a>
         </div>
         <div class="stats-row">
           <div class="stat-card"><div class="stat-label">Students</div><div class="stat-val">${esc(st.student_count)} / ${esc(st.student_cap)}</div></div>

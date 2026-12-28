@@ -1,4 +1,4 @@
-/* Sparkscrew — Gen-Z Funky BENTO Format (Ticker + Asymmetric Bento + Role Switcher) */
+/* Sparkcrew — Gen-Z Funky BENTO Format (Ticker + Asymmetric Bento + Role Switcher) */
 
 :root {
   --bg: #FFFDF5;
@@ -123,9 +123,9 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background: var(--lime);
+  background: #3B82F6;
   border: 2px solid var(--ink);
-  color: var(--ink);
+  color: #FFFFFF;
   display: grid;
   place-items: center;
   box-shadow: var(--shadow-xs);

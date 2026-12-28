@@ -1,4 +1,4 @@
-"""Sparkscrew — Bangalore Student Part-Time & Full-Time Shifts Platform.
+"""Sparkcrew — Bangalore Student Part-Time & Full-Time Shifts Platform.
 
 Starlette backend with AES-256-GCM field/photo encryption, scrypt password hashing,
 DPDP-safe ID masking, atomic 100-student launch cap, waitlist queue, and audit logging.
@@ -402,7 +402,7 @@ async def api_health(request: Request):
     return JSONResponse(
         {
             "status": "ok",
-            "service": "sparkscrew",
+            "service": "sparkcrew",
             "database": "turso-persistent" if is_turso_configured() else "sqlite-local",
             "encryption": "AES-256-GCM",
             "password_kdf": "scrypt",
@@ -414,7 +414,7 @@ async def api_health(request: Request):
 async def api_meta(request: Request):
     return JSONResponse(
         {
-            "brand": "Sparkscrew",
+            "brand": "Sparkcrew",
             "city": "Bengaluru, Karnataka",
             "areas": BANGALORE_AREAS,
             "skills": SKILL_SUGGESTIONS,
@@ -562,7 +562,7 @@ async def api_register(request: Request):
                     conn,
                     uid,
                     "welcome",
-                    f"Welcome to Sparkscrew! (Spot #{spot} of {cap})",
+                    f"Welcome to Sparkcrew! (Spot #{spot} of {cap})",
                     "Complete your optional working hours, skills, and encrypted ID verification to apply faster.",
                     "/student",
                 )
@@ -571,7 +571,7 @@ async def api_register(request: Request):
                     conn,
                     uid,
                     "welcome",
-                    "Welcome to Sparkscrew for Stores!",
+                    "Welcome to Sparkcrew for Stores!",
                     "Post your first Bangalore shift (7–11 PM, weekends, or full-time) and receive instant applicant alerts.",
                     "/employer",
                 )
@@ -754,7 +754,7 @@ async def api_submit_verification(request: Request):
             ).fetchone()
             if dup:
                 return _json_error(
-                    "This ID reference is already linked to another Sparkscrew student account.",
+                    "This ID reference is already linked to another Sparkcrew student account.",
                     409,
                     "DUPLICATE_ID",
                 )
@@ -1617,7 +1617,7 @@ async def api_mark_payment_done(request: Request):
                     f"Payment received! Unlock next jobs (₹{fee_due} due)",
                     (
                         f"{row['store_name']} marked ₹{paid_amount:,} paid for {row['job_title']}. "
-                        f"Pay the {SUCCESS_FEE_PERCENT}% Sparkscrew fee (₹{fee_due:,}) to unlock applying to more jobs."
+                        f"Pay the {SUCCESS_FEE_PERCENT}% Sparkcrew fee (₹{fee_due:,}) to unlock applying to more jobs."
                     ),
                     "/student",
                 )
@@ -1662,7 +1662,7 @@ async def api_submit_fee_payment(request: Request):
         if err:
             return err
         if user["fee_status"] not in {"due", "submitted"}:
-            return _json_error("No Sparkscrew fee is currently due on your account.")
+            return _json_error("No Sparkcrew fee is currently due on your account.")
 
         try:
             body = await request.json()
@@ -1702,7 +1702,7 @@ async def api_submit_fee_payment(request: Request):
             {
                 "ok": True,
                 "user": _serialize_self_user(conn, updated),
-                "message": "Payment reference submitted! Your account will be unlocked as soon as Sparkscrew verifies it.",
+                "message": "Payment reference submitted! Your account will be unlocked as soon as Sparkcrew verifies it.",
             }
         )
     finally:
@@ -1734,7 +1734,7 @@ async def api_admin_unlock_fee(request: Request):
                 student_id,
                 "fee_unlocked",
                 "Account unlocked! You can apply to jobs again",
-                f"Your ₹{stu['fee_due_inr']:,} Sparkscrew fee is confirmed. All open Bengaluru shifts are unlocked!",
+                f"Your ₹{stu['fee_due_inr']:,} Sparkcrew fee is confirmed. All open Bengaluru shifts are unlocked!",
                 "/student",
             )
             _log_audit(
@@ -1873,7 +1873,7 @@ async def api_join_waitlist(request: Request):
                     "ok": True,
                     "already_joined": True,
                     "position": int(pos),
-                    "message": f"You're already on the Sparkscrew priority waitlist at position #{pos}!",
+                    "message": f"You're already on the Sparkcrew priority waitlist at position #{pos}!",
                 }
             )
 
@@ -2097,7 +2097,7 @@ async def api_admin_waitlist_csv(request: Request):
             content=buf.getvalue(),
             media_type="text/csv; charset=utf-8",
             headers={
-                "Content-Disposition": 'attachment; filename="sparkscrew-waitlist.csv"',
+                "Content-Disposition": 'attachment; filename="sparkcrew-waitlist.csv"',
                 "Cache-Control": "no-store, private",
             },
         )
@@ -2135,7 +2135,7 @@ async def api_admin_settings(request: Request):
 async def serve_spa(request: Request):
     index_path = STATIC_DIR / "index.html"
     if not index_path.exists():
-        return PlainTextResponse("Sparkscrew frontend missing.", status_code=500)
+        return PlainTextResponse("Sparkcrew frontend missing.", status_code=500)
     return FileResponse(str(index_path), media_type="text/html; charset=utf-8")
 
 
