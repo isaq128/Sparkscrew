@@ -12,8 +12,10 @@ services:
         value: production
       - key: SPARKSCREW_STUDENT_CAP
         value: "100"
-      - key: SPARKSCREW_WAITLIST_FEE_INR
-        value: "49"
+      - key: SPARKSCREW_FEE_PERCENT
+        value: "20"
+      - key: SPARKSCREW_UPI_ID
+        sync: false
       - key: SPARKSCREW_SEED_DEMO
         value: "0"
       - key: SPARKSCREW_ENC_KEY

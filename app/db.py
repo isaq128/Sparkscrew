@@ -54,6 +54,12 @@ CREATE TABLE IF NOT EXISTS users (
         CHECK (id_status IN ('none', 'submitted', 'verified', 'purged')),
     id_verified_at TEXT,
     id_verified_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    fee_status TEXT NOT NULL DEFAULT 'none',
+    first_earning_inr INTEGER NOT NULL DEFAULT 0,
+    fee_due_inr INTEGER NOT NULL DEFAULT 0,
+    fee_utr TEXT NOT NULL DEFAULT '',
+    fee_paid_at TEXT,
+    fee_job_app_id INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -99,6 +105,8 @@ CREATE TABLE IF NOT EXISTS applications (
     status TEXT NOT NULL DEFAULT 'applied'
         CHECK (status IN ('applied', 'shortlisted', 'interview', 'verified', 'hired', 'declined', 'withdrawn')),
     id_verified_at TEXT,
+    payment_done_at TEXT,
+    paid_amount_inr INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(job_id, student_id)
@@ -206,10 +214,28 @@ def get_student_count(conn: sqlite3.Connection) -> int:
     return int(row["c"])
 
 
+def _ensure_column(conn, table: str, column: str, ddl: str) -> None:
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
+def _migrate_schema(conn) -> None:
+    _ensure_column(conn, "users", "fee_status", "TEXT NOT NULL DEFAULT 'none'")
+    _ensure_column(conn, "users", "first_earning_inr", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "users", "fee_due_inr", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "users", "fee_utr", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "users", "fee_paid_at", "TEXT")
+    _ensure_column(conn, "users", "fee_job_app_id", "INTEGER")
+    _ensure_column(conn, "applications", "payment_done_at", "TEXT")
+    _ensure_column(conn, "applications", "paid_amount_inr", "INTEGER")
+
+
 def init_db(cipher: FieldCipher, db_path: Path = DB_PATH, seed_demo: bool = SEED_DEMO_DATA) -> None:
     conn = connect_db(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
+        _migrate_schema(conn)
         now = utc_now()
 
         conn.execute(

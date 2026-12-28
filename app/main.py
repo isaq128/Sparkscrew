@@ -38,6 +38,8 @@ from app.config import (
     SESSION_TTL_HOURS,
     SKILL_SUGGESTIONS,
     STATIC_DIR,
+    SUCCESS_FEE_PERCENT,
+    UPI_ID,
     WAITLIST_FEE_INR,
 )
 from app.db import (
@@ -241,6 +243,12 @@ def _serialize_self_user(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str
         "id_photo_purged_at": row["id_photo_purged_at"],
         "id_consent_at": row["id_consent_at"],
         "id_verified_at": row["id_verified_at"],
+        "fee_status": row["fee_status"] if "fee_status" in row.keys() else "none",
+        "first_earning_inr": int(row["first_earning_inr"] or 0) if "first_earning_inr" in row.keys() else 0,
+        "fee_due_inr": int(row["fee_due_inr"] or 0) if "fee_due_inr" in row.keys() else 0,
+        "fee_utr": row["fee_utr"] if "fee_utr" in row.keys() else "",
+        "fee_paid_at": row["fee_paid_at"] if "fee_paid_at" in row.keys() else None,
+        "jobs_locked": (row["fee_status"] in {"due", "submitted"}) if "fee_status" in row.keys() else False,
         "unread_notifications": int(unread),
         "created_at": row["created_at"],
     }
@@ -415,6 +423,8 @@ async def api_meta(request: Request):
             "job_types": [{"id": k, "label": v} for k, v in JOB_TYPES.items()],
             "application_statuses": APPLICATION_STATUSES,
             "waitlist_fee_inr": WAITLIST_FEE_INR,
+            "success_fee_percent": SUCCESS_FEE_PERCENT,
+            "upi_id": UPI_ID,
             "max_id_photo_mb": MAX_ID_PHOTO_BYTES // (1024 * 1024),
         }
     )
@@ -440,6 +450,7 @@ async def api_stats(request: Request):
                 "open_jobs_count": int(open_jobs),
                 "employer_count": int(employer_count),
                 "waitlist_fee_inr": WAITLIST_FEE_INR,
+                "success_fee_percent": SUCCESS_FEE_PERCENT,
             }
         )
     finally:
@@ -1119,6 +1130,15 @@ async def api_apply_job(request: Request):
         if not rate_limiter.allow(f"apply:{user['id']}", 25, 300):
             return _json_error("Slow down — too many applications sent quickly.", 429)
 
+        # Enforce pay-after-first-earning lock server-side!
+        if user["fee_status"] in {"due", "submitted"}:
+            return _json_error(
+                f"Your account is temporarily locked from new applications until the ₹{user['fee_due_inr']} ({SUCCESS_FEE_PERCENT}%) first-earning fee is cleared.",
+                status=402,
+                code="FEE_LOCKED",
+                extra={"fee_due_inr": int(user["fee_due_inr"] or 0), "fee_status": user["fee_status"]},
+            )
+
         job_id = int(request.path_params["job_id"])
         job = conn.execute("SELECT * FROM jobs WHERE id = ? AND status = 'open'", (job_id,)).fetchone()
         if not job:
@@ -1263,6 +1283,8 @@ async def api_student_applications(request: Request):
                     "status": r["status"],
                     "status_label": APPLICATION_STATUSES.get(r["status"], r["status"]),
                     "id_verified_at": r["id_verified_at"],
+                    "payment_done_at": r["payment_done_at"],
+                    "paid_amount_inr": r["paid_amount_inr"],
                     "created_at": r["created_at"],
                     "updated_at": r["updated_at"],
                 }
@@ -1304,7 +1326,8 @@ async def api_employer_applications(request: Request):
                    s.phone_enc AS stu_phone_enc, s.area AS student_area, s.college,
                    s.skills_json, s.desired_hours, s.bio,
                    s.id_type, s.id_masked, s.id_status, s.id_verified_at AS stu_id_verified_at,
-                   s.id_photo_enc IS NOT NULL AS has_id_photo, s.id_photo_purged_at
+                   s.id_photo_enc IS NOT NULL AS has_id_photo, s.id_photo_purged_at,
+                   s.fee_status AS stu_fee_status, s.fee_due_inr AS stu_fee_due_inr
             FROM applications a
             JOIN jobs j ON j.id = a.job_id
             JOIN users s ON s.id = a.student_id
@@ -1344,6 +1367,8 @@ async def api_employer_applications(request: Request):
                     "status": r["status"],
                     "status_label": APPLICATION_STATUSES.get(r["status"], r["status"]),
                     "id_verified_at": r["id_verified_at"],
+                    "payment_done_at": r["payment_done_at"],
+                    "paid_amount_inr": r["paid_amount_inr"],
                     "student": {
                         "id": r["stu_id"],
                         "full_name": r["student_name"],
@@ -1362,6 +1387,8 @@ async def api_employer_applications(request: Request):
                         "id_verified_at": r["stu_id_verified_at"],
                         "has_id_photo": bool(r["has_id_photo"]),
                         "id_photo_purged_at": r["id_photo_purged_at"],
+                        "fee_status": r["stu_fee_status"],
+                        "fee_due_inr": int(r["stu_fee_due_inr"] or 0),
                     },
                     "created_at": r["created_at"],
                     "updated_at": r["updated_at"],
@@ -1521,6 +1548,208 @@ async def api_update_application(request: Request):
         conn.close()
 
 
+async def api_mark_payment_done(request: Request):
+    """Store owner marks first job payment done; triggers student's 20% fee lock until cleared."""
+    conn = _db(request)
+    try:
+        user, err = _require_auth(request, conn, roles={"employer"}, check_csrf=True)
+        if err:
+            return err
+        app_id = int(request.path_params["app_id"])
+        row = conn.execute(
+            """
+            SELECT a.*, j.employer_id, j.title AS job_title, j.store_name,
+                   s.fee_status AS stu_fee_status, s.full_name AS stu_name
+            FROM applications a
+            JOIN jobs j ON j.id = a.job_id
+            JOIN users s ON s.id = a.student_id
+            WHERE a.id = ? AND j.employer_id = ?
+            """,
+            (app_id, user["id"]),
+        ).fetchone()
+        if not row:
+            return _json_error("Application not found.", 404)
+        if row["payment_done_at"]:
+            return _json_error("Payment has already been marked done for this shift.", 409)
+
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error("Invalid JSON payload.")
+
+        try:
+            paid_amount = int(body.get("paid_amount_inr"))
+        except Exception:
+            return _json_error("Please enter the amount paid to the student in ₹.")
+        if paid_amount < 50 or paid_amount > 500000:
+            return _json_error("Paid amount must be between ₹50 and ₹5,00,000.")
+
+        now = utc_now()
+        fee_triggered = False
+        fee_due = 0
+
+        with transaction(conn, immediate=True):
+            conn.execute(
+                """
+                UPDATE applications
+                SET payment_done_at = ?, paid_amount_inr = ?, status = 'hired', updated_at = ?
+                WHERE id = ?
+                """,
+                (now, paid_amount, now, app_id),
+            )
+            # Only lock on the student's FIRST completed earning (fee_status == 'none').
+            if row["stu_fee_status"] == "none":
+                fee_due = max(1, round(paid_amount * SUCCESS_FEE_PERCENT / 100))
+                fee_triggered = True
+                conn.execute(
+                    """
+                    UPDATE users
+                    SET fee_status = 'due', first_earning_inr = ?, fee_due_inr = ?,
+                        fee_job_app_id = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (paid_amount, fee_due, app_id, now, row["student_id"]),
+                )
+                _add_notification(
+                    conn,
+                    row["student_id"],
+                    "fee_due",
+                    f"Payment received! Unlock next jobs (₹{fee_due} due)",
+                    (
+                        f"{row['store_name']} marked ₹{paid_amount:,} paid for {row['job_title']}. "
+                        f"Pay the {SUCCESS_FEE_PERCENT}% Sparkscrew fee (₹{fee_due:,}) to unlock applying to more jobs."
+                    ),
+                    "/student",
+                )
+            else:
+                _add_notification(
+                    conn,
+                    row["student_id"],
+                    "payment_done",
+                    f"Payment marked done: {row['job_title']}",
+                    f"{row['store_name']} confirmed paying you ₹{paid_amount:,}.",
+                    "/student",
+                )
+
+            _log_audit(
+                conn,
+                user["id"],
+                "employer",
+                "mark_payment_done",
+                target_user_id=row["student_id"],
+                target_application_id=app_id,
+                details=f"paid={paid_amount}; fee_triggered={fee_triggered}; fee_due={fee_due}",
+            )
+
+        return JSONResponse(
+            {
+                "ok": True,
+                "paid_amount_inr": paid_amount,
+                "fee_triggered": fee_triggered,
+                "fee_due_inr": fee_due,
+                "fee_percent": SUCCESS_FEE_PERCENT,
+            }
+        )
+    finally:
+        conn.close()
+
+
+async def api_submit_fee_payment(request: Request):
+    """Student submits UPI/UTR reference after paying the first-earning fee."""
+    conn = _db(request)
+    try:
+        user, err = _require_auth(request, conn, roles={"student"}, check_csrf=True)
+        if err:
+            return err
+        if user["fee_status"] not in {"due", "submitted"}:
+            return _json_error("No Sparkscrew fee is currently due on your account.")
+
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error("Invalid JSON payload.")
+
+        utr = str(body.get("utr_ref", "")).strip().upper()[:40]
+        if len(utr) < 6:
+            return _json_error("Please enter a valid UPI / transaction reference (at least 6 characters).")
+
+        now = utc_now()
+        with transaction(conn):
+            conn.execute(
+                "UPDATE users SET fee_status = 'submitted', fee_utr = ?, updated_at = ? WHERE id = ?",
+                (utr, now, user["id"]),
+            )
+            admins = conn.execute("SELECT id FROM users WHERE role = 'admin'").fetchall()
+            for a in admins:
+                _add_notification(
+                    conn,
+                    a["id"],
+                    "fee_submitted",
+                    f"Fee payment submitted: {user['full_name']} (₹{user['fee_due_inr']})",
+                    f"Earned ₹{user['first_earning_inr']:,} · Fee ₹{user['fee_due_inr']:,} · Ref: {utr}. Confirm in Admin to unlock.",
+                    "/admin",
+                )
+            _log_audit(
+                conn,
+                user["id"],
+                "student",
+                "submit_fee_payment",
+                target_user_id=user["id"],
+                details=f"fee_due={user['fee_due_inr']}; utr={utr}",
+            )
+        updated = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        return JSONResponse(
+            {
+                "ok": True,
+                "user": _serialize_self_user(conn, updated),
+                "message": "Payment reference submitted! Your account will be unlocked as soon as Sparkscrew verifies it.",
+            }
+        )
+    finally:
+        conn.close()
+
+
+async def api_admin_unlock_fee(request: Request):
+    """Admin verifies first-earning fee payment and unlocks all jobs for the student."""
+    conn = _db(request)
+    try:
+        admin, err = _require_auth(request, conn, roles={"admin"}, check_csrf=True)
+        if err:
+            return err
+        student_id = int(request.path_params["student_id"])
+        stu = conn.execute(
+            "SELECT * FROM users WHERE id = ? AND role = 'student'", (student_id,)
+        ).fetchone()
+        if not stu:
+            return _json_error("Student not found.", 404)
+
+        now = utc_now()
+        with transaction(conn):
+            conn.execute(
+                "UPDATE users SET fee_status = 'paid', fee_paid_at = ?, updated_at = ? WHERE id = ?",
+                (now, now, student_id),
+            )
+            _add_notification(
+                conn,
+                student_id,
+                "fee_unlocked",
+                "Account unlocked! You can apply to jobs again",
+                f"Your ₹{stu['fee_due_inr']:,} Sparkscrew fee is confirmed. All open Bengaluru shifts are unlocked!",
+                "/student",
+            )
+            _log_audit(
+                conn,
+                admin["id"],
+                "admin",
+                "unlock_student_fee",
+                target_user_id=student_id,
+                details=f"fee_inr={stu['fee_due_inr']}; utr={stu['fee_utr']}",
+            )
+        return JSONResponse({"ok": True})
+    finally:
+        conn.close()
+
+
 # ---------------------------------------------------------------------------
 # Notifications Endpoints
 # ---------------------------------------------------------------------------
@@ -1622,7 +1851,7 @@ async def api_join_waitlist(request: Request):
         return _json_error("Please select your Bangalore area.")
     if not fee_ack:
         return _json_error(
-            f"Please acknowledge that the post-launch priority access pass (estimated ₹{WAITLIST_FEE_INR}) is only collected when we invite you."
+            "Please acknowledge that Batch 2 will cost a minimal fee when you are invited."
         )
 
     phone_norm = ""
@@ -1671,8 +1900,8 @@ async def api_join_waitlist(request: Request):
                 "position": int(pos),
                 "waitlist_fee_inr": WAITLIST_FEE_INR,
                 "message": (
-                    f"You're #{pos} on the priority waitlist! No payment is taken today — "
-                    f"we'll contact you when the next batch opens (estimated ₹{WAITLIST_FEE_INR} pass)."
+                    f"You're #{pos} on the Batch 2 waitlist! Zero payment today — "
+                    "we'll reach out with the minimal access fee details when Batch 2 opens."
                 ),
             },
             status_code=201,
@@ -1777,6 +2006,31 @@ async def api_admin_overview(request: Request):
                 }
             )
 
+        fee_rows = conn.execute(
+            """
+            SELECT id, full_name, email, area, fee_status, first_earning_inr,
+                   fee_due_inr, fee_utr, fee_paid_at, updated_at
+            FROM users
+            WHERE role = 'student' AND fee_status IN ('due', 'submitted', 'paid')
+            ORDER BY CASE fee_status WHEN 'submitted' THEN 0 WHEN 'due' THEN 1 ELSE 2 END, updated_at DESC
+            """
+        ).fetchall()
+        fee_requests = [
+            {
+                "student_id": r["id"],
+                "full_name": r["full_name"],
+                "email": r["email"],
+                "area": r["area"],
+                "fee_status": r["fee_status"],
+                "first_earning_inr": int(r["first_earning_inr"] or 0),
+                "fee_due_inr": int(r["fee_due_inr"] or 0),
+                "fee_utr": r["fee_utr"],
+                "fee_paid_at": r["fee_paid_at"],
+                "updated_at": r["updated_at"],
+            }
+            for r in fee_rows
+        ]
+
         return JSONResponse(
             {
                 "stats": {
@@ -1791,6 +2045,8 @@ async def api_admin_overview(request: Request):
                     "encrypted_photos": int(encrypted_photos),
                     "purged_photos": int(purged_photos),
                     "waitlist_fee_inr": WAITLIST_FEE_INR,
+                    "success_fee_percent": SUCCESS_FEE_PERCENT,
+                    "fee_due_count": sum(1 for x in fee_requests if x["fee_status"] in {"due", "submitted"}),
                 },
                 "security": {
                     "cipher": "AES-256-GCM (authenticated encryption with per-record nonce & AAD)",
@@ -1800,6 +2056,7 @@ async def api_admin_overview(request: Request):
                     "session_security": "256-bit opaque token (SHA-256 hashed in DB), HttpOnly + SameSite=Lax + CSRF header",
                 },
                 "waitlist": waitlist,
+                "fee_requests": fee_requests,
             }
         )
     finally:
@@ -1912,6 +2169,9 @@ def create_app(db_path: Path = DB_PATH, seed_demo: bool | None = None) -> Starle
         Route("/api/applications/{app_id:int}", api_update_application, methods=["PATCH"]),
         Route("/api/applications/{app_id:int}", api_withdraw_application, methods=["DELETE"]),
         Route("/api/applications/{app_id:int}/id-photo", api_application_id_photo, methods=["GET"]),
+        Route("/api/applications/{app_id:int}/mark-payment-done", api_mark_payment_done, methods=["POST"]),
+        Route("/api/student/fee-payment", api_submit_fee_payment, methods=["POST"]),
+        Route("/api/admin/students/{student_id:int}/unlock-fee", api_admin_unlock_fee, methods=["POST"]),
         Route("/api/notifications", api_notifications, methods=["GET"]),
         Route("/api/notifications/read-all", api_notifications_read_all, methods=["POST"]),
         Route("/api/notifications/{nid:int}/read", api_notification_read_one, methods=["POST"]),

@@ -15,7 +15,9 @@ KEY_FILE_PATH = Path(
 )
 
 DEFAULT_STUDENT_CAP = int(os.environ.get("SPARKSCREW_STUDENT_CAP", "100"))
-WAITLIST_FEE_INR = int(os.environ.get("SPARKSCREW_WAITLIST_FEE_INR", "49"))
+WAITLIST_FEE_INR = int(os.environ.get("SPARKSCREW_WAITLIST_FEE_INR", "0"))
+SUCCESS_FEE_PERCENT = int(os.environ.get("SPARKSCREW_FEE_PERCENT", "20"))
+UPI_ID = os.environ.get("SPARKSCREW_UPI_ID", "").strip()
 SESSION_TTL_HOURS = int(os.environ.get("SPARKSCREW_SESSION_TTL_HOURS", "168"))  # 7 days
 MAX_ID_PHOTO_BYTES = 2 * 1024 * 1024  # 2 MB
 COOKIE_NAME = "sparkscrew_session"

@@ -375,11 +375,14 @@
     return `
       <div class="jobs-grid">
         ${state.jobs.map((job) => {
+          const isLocked = state.user?.role === 'student' && state.user?.jobs_locked;
           const btn = job.has_applied
             ? `<span class="pill pill-green">${icon('check')} Applied</span>`
             : state.user?.role === 'employer'
               ? `<span class="small muted">${esc(job.applicant_count)} applied</span>`
-              : `<button class="btn btn-primary btn-sm" data-apply-job="${esc(job.id)}">Apply now</button>`;
+              : isLocked
+                ? `<span class="pill pill-red">${icon('lock')} Locked — Pay ₹${esc(state.user.fee_due_inr)}</span>`
+                : `<button class="btn btn-primary btn-sm" data-apply-job="${esc(job.id)}">Apply now</button>`;
           return `
             <article class="job-card">
               <div class="job-card-head">
@@ -467,7 +470,7 @@
 
   // ---------------- HOME (Minimal Bento Entry Page — no clutter!) ----------------
   function viewHome() {
-    const s = state.stats || { student_count: 0, student_cap: 100, spots_left: 100, cap_reached: false, open_jobs_count: 0, employer_count: 0, waitlist_fee_inr: 49 };
+    const s = state.stats || { student_count: 0, student_cap: 100, spots_left: 100, cap_reached: false, open_jobs_count: 0, employer_count: 0 };
     const pct = Math.min(100, Math.round((s.student_count / Math.max(1, s.student_cap)) * 100));
     const tickerChunk = `
       <span>BENGALURU STUDENT SHIFTS</span><span class="ticker-dot">✦</span>
@@ -504,8 +507,8 @@
             <div>
               <div class="big-counter">${esc(s.student_count)}<span> / ${esc(s.student_cap)}</span></div>
               <p class="small mt-8" style="color:#EDE9FE;font-weight:500">${s.cap_reached
-                ? `All free spots are gone — hop on the Batch 2 waitlist (est. ₹${esc(s.waitlist_fee_inr)}).`
-                : 'Only 100 free student spots in Batch 1. Grab yours before it closes.'}</p>
+                ? 'Batch 1 is full — Batch 2 will cost a minimal fee. Hop on the waitlist now.'
+                : 'Grab your spot in the first 100 free — Batch 2 will cost a minimal fee.'}</p>
               <div class="progress-track mt-12"><div class="progress-fill ${s.cap_reached ? 'full' : ''}" style="width:${pct}%"></div></div>
             </div>
             <button class="btn btn-primary btn-block" id="spot-cta">${s.cap_reached ? 'Join waitlist' : 'Grab free spot'} ${icon('arrowRight')}</button>
@@ -667,16 +670,16 @@
 
   // ---------------- DEDICATED /how-it-works PAGE ----------------
   function viewHowPage() {
-    const s = state.stats || { student_count: 0, student_cap: 100, spots_left: 100, cap_reached: false, waitlist_fee_inr: 49 };
+    const s = state.stats || { student_count: 0, student_cap: 100, spots_left: 100, cap_reached: false };
     const studentSteps = [
-      ['01', 'Set up in 60s', 'Pick your Bengaluru hood, drop your skills, and add preferred hours (optional).'],
-      ['02', 'Apply & name your price', 'Tap to apply. If a store picks "Student decides", pitch your fair hourly, weekly, or monthly rate.'],
+      ['01', 'Grab 1 of 100 free spots', 'Sign up free, pick your Bengaluru hood, add skills & optional working hours. Batch 2 costs a minimal fee.'],
+      ['02', 'Work & get paid first', 'Apply to shifts & get paid directly by the store. On your first completed payment, a small 20% fee unlocks future jobs (e.g. earn ₹1,000 → ₹200).'],
       ['03', 'Safe in-store ID check', 'Only your masked last 4 ID digits are saved (AES-256-GCM encrypted). Verified in person.'],
     ];
     const storeSteps = [
       ['01', 'Post your shift', 'Need someone 7–11 PM? Drop timing, requirements, and pay — fixed or student-proposed.'],
       ['02', 'Get instant alerts', 'We notify you the moment a student applies. Call or WhatsApp directly from your dashboard.'],
-      ['03', 'Verify & purge', 'Match masked ID when they walk in, mark verified, and delete the photo with one click.'],
+      ['03', 'Verify ID & mark paid', 'Match masked ID in person, delete the photo, and click "Mark Payment Done" once you pay the student.'],
     ];
     const activeSteps = state.howRole === 'store' ? storeSteps : studentSteps;
 
@@ -715,8 +718,8 @@
             <span class="pill">Heads up</span>
             <h2 class="mt-12">${s.cap_reached ? 'Batch 1 hit 100.' : 'Only 100 free student spots.'}</h2>
             <p>${s.cap_reached
-              ? `Hop on the waitlist — zero charge today (est. ₹${esc(s.waitlist_fee_inr)} when Batch 2 opens).`
-              : `Right now ${esc(s.spots_left)} free student spots are open before the waitlist kicks in.`}</p>
+              ? 'Grab a spot on the Batch 2 waitlist — zero charge today, minimal fee only when Batch 2 opens.'
+              : `Grab your spot in the first ${esc(s.student_cap)} free (${esc(s.spots_left)} left) — Batch 2 will cost a minimal fee.`}</p>
           </div>
           <div>
             <button class="btn btn-ink btn-lg" id="how-band-cta">${s.cap_reached ? 'Join waitlist' : 'Grab free spot'}</button>
@@ -856,7 +859,7 @@
 
   // ---------------- WAITLIST ----------------
   function viewWaitlist() {
-    const s = state.stats || { student_count: 0, student_cap: 100, waitlist_count: 0, waitlist_fee_inr: 49 };
+    const s = state.stats || { student_count: 0, student_cap: 100, waitlist_count: 0 };
     const pct = Math.min(100, Math.round((s.student_count / Math.max(1, s.student_cap)) * 100));
     return `
       <div class="container page-pad">
@@ -864,7 +867,7 @@
           <div class="panel">
             <span class="pill pill-amber">Batch 2 Priority Waitlist</span>
             <h2 class="mt-12">Reserve your spot for Batch 2</h2>
-            <p class="small muted mt-8">No charge today. Once our first ${esc(s.student_cap)} students fill up and Batch 2 opens, you get invited first (estimated ₹${esc(s.waitlist_fee_inr)} pass).</p>
+            <p class="small muted mt-8">Grab your spot in the first ${esc(s.student_cap)} free! After Batch 1 fills up, Batch 2 will cost a minimal fee. Nothing is charged today.</p>
             <form id="waitlist-form" class="form-grid mt-16">
               <div class="form-row">
                 <div class="field"><label>Full name</label><input class="input" id="wl-name" required /></div>
@@ -878,7 +881,7 @@
                 <div class="field"><label>College (optional)</label><input class="input" id="wl-college" /></div>
                 <div class="field"><label>Preferred hours (optional)</label><input class="input" id="wl-hours" placeholder="7–11 PM" /></div>
               </div>
-              <label class="check-row"><input type="checkbox" id="wl-ack" required /><span>I understand joining today is free; est. ₹${esc(s.waitlist_fee_inr)} applies only when Batch 2 opens.</span></label>
+              <label class="check-row"><input type="checkbox" id="wl-ack" required /><span>I understand joining today is free — Batch 2 will cost a minimal fee when invited.</span></label>
               <button type="submit" class="btn btn-primary btn-block mt-8">Join waitlist</button>
             </form>
             <div id="wl-result" class="mt-12"></div>
@@ -890,7 +893,7 @@
             <div class="progress-track"><div class="progress-fill ${s.cap_reached ? 'full' : ''}" style="width:${pct}%"></div></div>
             <div class="stats-row mt-16" style="grid-template-columns:1fr 1fr">
               <div class="stat-card"><div class="stat-label">On waitlist</div><div class="stat-val">${esc(s.waitlist_count)}</div></div>
-              <div class="stat-card"><div class="stat-label">Est. pass</div><div class="stat-val">₹${esc(s.waitlist_fee_inr)}</div></div>
+              <div class="stat-card"><div class="stat-label">Batch 2 fee</div><div class="stat-val" style="font-size:1.25rem">Minimal</div></div>
             </div>
           </div>
         </div>
@@ -1022,15 +1025,43 @@
       body = renderNotifs();
     }
 
+    let lockBanner = '';
+    if (u.jobs_locked) {
+      const pctFee = state.meta?.success_fee_percent || 20;
+      const upi = state.meta?.upi_id || '';
+      lockBanner = `
+        <div class="panel" style="background:var(--pink-soft);margin-bottom:20px">
+          <div class="flex-between">
+            <div>
+              <span class="pill pill-red">${icon('lock')} Account Locked — Fee Due</span>
+              <h3 class="mt-8">Pay ₹${esc(u.fee_due_inr)} (${esc(pctFee)}% of your ₹${esc(u.first_earning_inr)} first earning) to unlock more jobs</h3>
+              <p class="small mt-8">${upi
+                ? `Send <strong>₹${esc(u.fee_due_inr)}</strong> to UPI: <strong class="mono">${esc(upi)}</strong>, then submit your UTR / transaction ref below.`
+                : `Send <strong>₹${esc(u.fee_due_inr)}</strong> to Sparkscrew UPI and enter your UTR / transaction ref below. We'll verify & unlock all jobs right away.`}</p>
+            </div>
+          </div>
+          ${u.fee_status === 'submitted'
+            ? `<div class="alert alert-amber mt-12"><strong>Payment submitted!</strong> Ref: <span class="mono">${esc(u.fee_utr)}</span>. Waiting for Sparkscrew admin confirmation to unlock your jobs.</div>`
+            : `<form id="fee-utr-form" class="flex-gap mt-12">
+                <input class="input mono" id="fee-utr-input" required minlength="6" maxlength="40" placeholder="Enter UPI / UTR Transaction Ref" style="max-width:300px" />
+                <button type="submit" class="btn btn-ink btn-sm">Submit Payment Ref</button>
+              </form>`}
+        </div>
+      `;
+    } else if (u.fee_status === 'paid') {
+      lockBanner = `<div class="alert alert-green" style="margin-bottom:16px"><strong>First-earning fee cleared!</strong> All Bengaluru shifts are permanently unlocked for your account.</div>`;
+    }
+
     return `
       <div class="container page-pad">
         <div class="dash-banner">
           <div class="flex-between">
             <div><div class="small muted">Student Hub · ${esc(u.area)}</div><h2 class="mt-8" style="margin-top:2px">${esc(u.full_name)}</h2></div>
-            ${idPill(u.id_status)}
+            <div class="flex-gap">${u.jobs_locked ? `<span class="pill pill-red">${icon('lock')} Fee ₹${esc(u.fee_due_inr)} due</span>` : ''}${idPill(u.id_status)}</div>
           </div>
           <div class="tabs">${tabs.map(([k, l]) => `<button class="tab-btn ${state.studentTab === k ? 'active' : ''}" data-student-tab="${k}">${esc(l)}</button>`).join('')}</div>
         </div>
+        ${lockBanner}
         ${body}
       </div>
     `;
@@ -1126,6 +1157,18 @@
       toast('ID data erased.');
       render();
     });
+    document.getElementById('fee-utr-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api('/api/student/fee-payment', {
+          method: 'POST',
+          json: { utr_ref: document.getElementById('fee-utr-input').value.trim() },
+        });
+        state.user = res.user;
+        toast(res.message);
+        render();
+      } catch (err) { toast(err.message, 'err'); }
+    });
   }
 
   // ---------------- EMPLOYER HUB ----------------
@@ -1157,6 +1200,7 @@
                   ${idPill(st.id_status)}
                 </div>
                 ${st.desired_hours ? `<div class="small muted">Preferred hours: ${esc(st.desired_hours)}</div>` : ''}
+                ${a.payment_done_at ? `<div class="pill pill-green" style="width:fit-content">${icon('check')} Paid ₹${esc(a.paid_amount_inr)}</div>` : ''}
                 ${a.proposed_pay_amount ? `<div class="pill pill-amber" style="width:fit-content">Proposed: ₹${esc(a.proposed_pay_amount)} / ${esc(a.proposed_pay_unit)}</div>` : ''}
                 ${a.note ? `<p class="job-req">${esc(a.note)}</p>` : ''}
                 <div class="flex-gap">${(st.skills || []).map((s) => `<span class="skill-chip">${esc(s)}</span>`).join('')}</div>
@@ -1165,7 +1209,10 @@
                     ${st.phone ? `<a class="btn btn-white btn-sm" href="tel:${safeUrl(st.phone)}">Call</a>` : ''}
                     ${wa ? `<a class="btn btn-white btn-sm" target="_blank" rel="noopener noreferrer" href="${safeUrl(wa)}">WhatsApp</a>` : ''}
                   </div>
-                  <button class="btn btn-primary btn-sm" data-review-app="${esc(a.id)}">Review ID</button>
+                  <div class="flex-gap">
+                    ${!a.payment_done_at ? `<button class="btn btn-outline btn-sm" data-mark-paid="${esc(a.id)}">Mark paid</button>` : ''}
+                    <button class="btn btn-primary btn-sm" data-review-app="${esc(a.id)}">Review ID</button>
+                  </div>
                 </div>
               </div>
             `;
@@ -1299,6 +1346,53 @@
       const app = state.employerApps.find((x) => x.id === Number(b.dataset.reviewApp));
       if (app) openReviewModal(app);
     }));
+    document.querySelectorAll('[data-mark-paid]').forEach((b) => b.addEventListener('click', () => {
+      const app = state.employerApps.find((x) => x.id === Number(b.dataset.markPaid));
+      if (app) openMarkPaidModal(app);
+    }));
+  }
+
+  function openMarkPaidModal(app) {
+    const pct = state.meta?.success_fee_percent || 20;
+    const defaultAmt = app.proposed_pay_amount || app.pay_amount || 1000;
+    openModal(`
+      <div class="modal">
+        <div class="modal-head">
+          <div><div class="small muted">${esc(app.job_title)}</div><h3>Mark Payment Done</h3></div>
+          <button class="modal-close" data-close-modal aria-label="Close">${icon('x')}</button>
+        </div>
+        <p class="small muted">Confirm how much you paid <strong>${esc(app.student.full_name)}</strong>. If this is their first job earning on Sparkscrew, new jobs lock until they pay the ${esc(pct)}% platform share.</p>
+        <form id="mark-paid-form" class="form-grid mt-16">
+          <div class="field">
+            <label>Amount paid to student (₹)</label>
+            <input class="input" type="number" id="mp-amt" min="50" max="500000" value="${esc(defaultAmt)}" required />
+            <span class="field-hint" id="mp-preview">Student fee (${esc(pct)}%): ₹${esc(Math.max(1, Math.round(defaultAmt * pct / 100)))}</span>
+          </div>
+          <div class="flex-between">
+            <button type="button" class="btn btn-outline" data-close-modal>Cancel</button>
+            <button type="submit" class="btn btn-primary">Confirm Payment Done</button>
+          </div>
+        </form>
+      </div>
+    `);
+    document.getElementById('mp-amt')?.addEventListener('input', (e) => {
+      const v = Number(e.target.value || 0);
+      document.getElementById('mp-preview').textContent = `Student fee (${pct}%): ₹${v >= 50 ? Math.max(1, Math.round(v * pct / 100)) : 0}`;
+    });
+    document.getElementById('mark-paid-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const res = await api(`/api/applications/${app.id}/mark-payment-done`, {
+          method: 'POST',
+          json: { paid_amount_inr: Number(document.getElementById('mp-amt').value) },
+        });
+        closeModal();
+        toast(res.fee_triggered
+          ? `Payment marked done! Student notified of ₹${res.fee_due_inr} (${res.fee_percent}%) fee.`
+          : 'Payment marked done!');
+        loadRouteData();
+      } catch (err) { toast(err.message, 'err'); }
+    });
   }
 
   function openReviewModal(app) {
@@ -1432,6 +1526,25 @@
           </form>
         </div>
         <div class="panel mt-20">
+          <h4>First-earning fee payments (${esc((d.fee_requests || []).length)})</h4>
+          <p class="small muted mt-8">Students are locked after their first paid shift until their ${esc(st.success_fee_percent || 20)}% fee is confirmed.</p>
+          <div class="table-wrap mt-12">
+            <table class="table">
+              <thead><tr><th>Student</th><th>Earned</th><th>Fee Due</th><th>UTR / Ref</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>${!(d.fee_requests || []).length
+                ? '<tr><td colspan="6" class="muted">No fee payments yet.</td></tr>'
+                : d.fee_requests.map((f) => `<tr>
+                    <td><strong>${esc(f.full_name)}</strong><div class="small muted">${esc(f.email)}</div></td>
+                    <td>₹${esc(f.first_earning_inr)}</td>
+                    <td><strong>₹${esc(f.fee_due_inr)}</strong></td>
+                    <td class="mono small">${esc(f.fee_utr || '—')}</td>
+                    <td><span class="pill ${f.fee_status === 'paid' ? 'pill-green' : f.fee_status === 'submitted' ? 'pill-amber' : 'pill-red'}">${esc(f.fee_status)}</span></td>
+                    <td>${f.fee_status !== 'paid' ? `<button class="btn btn-primary btn-sm" data-unlock-stu="${esc(f.student_id)}">Confirm &amp; Unlock</button>` : '<span class="small muted">Unlocked</span>'}</td>
+                  </tr>`).join('')}</tbody>
+            </table>
+          </div>
+        </div>
+        <div class="panel mt-20">
           <h4>Waitlist (${esc(d.waitlist.length)})</h4>
           <div class="table-wrap mt-12">
             <table class="table">
@@ -1444,6 +1557,16 @@
     `;
   }
   function bindAdmin() {
+    document.querySelectorAll('[data-unlock-stu]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        if (!confirm('Confirm fee payment received and unlock all jobs for this student?')) return;
+        try {
+          await api(`/api/admin/students/${b.dataset.unlockStu}/unlock-fee`, { method: 'POST' });
+          toast('Student unlocked!');
+          loadRouteData();
+        } catch (err) { toast(err.message, 'err'); }
+      })
+    );
     document.getElementById('cap-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
