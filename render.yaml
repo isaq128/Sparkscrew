@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: sparkscrew
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: SPARKSCREW_ENV
+        value: production
+      - key: SPARKSCREW_STUDENT_CAP
+        value: "100"
+      - key: SPARKSCREW_WAITLIST_FEE_INR
+        value: "49"
+      - key: SPARKSCREW_SEED_DEMO
+        value: "0"
+      - key: SPARKSCREW_ENC_KEY
+        generateValue: false
+        sync: false
+      - key: SPARKSCREW_ADMIN_EMAIL
+        sync: false
+      - key: SPARKSCREW_ADMIN_PASSWORD
+        sync: false

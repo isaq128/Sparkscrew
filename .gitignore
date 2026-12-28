@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Secrets & Local Data
+.env
+.env.*
+data/
+*.db
+*.db-wal
+*.db-shm
+.sparkscrew_master_key
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
