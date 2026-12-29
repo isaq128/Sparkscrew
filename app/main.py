@@ -41,6 +41,8 @@ from app.config import (
     SUCCESS_FEE_PERCENT,
     UPI_ID,
     WAITLIST_FEE_INR,
+    estimate_distance_km,
+    format_distance_label,
 )
 from app.db import (
     connect_db,
@@ -948,15 +950,28 @@ async def api_list_jobs(request: Request):
             ).fetchall()
             applied_ids = {int(r["job_id"]) for r in arows}
 
+        student_area = user["area"] if user["role"] == "student" else ""
         items = []
         for r in rows:
             item = _serialize_job(r)
             if shift_window in {"morning", "afternoon", "evening"} and item["shift_window"] != shift_window:
                 continue
             item["has_applied"] = item["id"] in applied_ids
+            if student_area:
+                km = estimate_distance_km(student_area, item["area"])
+                same = student_area.strip().lower() == item["area"].strip().lower()
+                item["distance_km"] = km
+                item["distance_label"] = format_distance_label(km, same_area=same)
+            else:
+                item["distance_km"] = None
+                item["distance_label"] = ""
             items.append(item)
 
-        return JSONResponse({"jobs": items})
+        # Sort nearest shifts to the top for students (fallback newest first)!
+        if student_area and params.get("sort", "nearest") != "newest":
+            items.sort(key=lambda j: (j["distance_km"] if j["distance_km"] is not None else 9999.0, -j["id"]))
+
+        return JSONResponse({"jobs": items, "sorted_by": "nearest" if student_area else "newest", "reference_area": student_area})
     finally:
         conn.close()
 
@@ -1067,14 +1082,30 @@ async def api_create_job(request: Request):
                 f"Your {shift_label} shift in {area} is now live ({pay_summary}). Students have been notified.",
                 "/employer",
             )
-            students = conn.execute("SELECT id FROM users WHERE role = 'student'").fetchall()
+            students = conn.execute("SELECT id, area FROM users WHERE role = 'student'").fetchall()
             for stu in students:
+                km = estimate_distance_km(stu["area"], area)
+                same = (stu["area"] or "").strip().lower() == area.strip().lower()
+                if same:
+                    ntitle = f"New shift < 1 km from you: {title}"
+                    dist_note = f"Right in {area} (near your place)."
+                elif km is not None and km <= 5.0:
+                    km_txt = f"{int(km)}" if km == int(km) else f"{km:.1f}"
+                    ntitle = f"New shift ~{km_txt} km from you: {title}"
+                    dist_note = f"About ~{km_txt} km from {stu['area']}."
+                elif km is not None:
+                    km_txt = f"{int(km)}" if km == int(km) else f"{km:.1f}"
+                    ntitle = f"New shift in {area} (~{km_txt} km): {title}"
+                    dist_note = f"About ~{km_txt} km from {stu['area']}."
+                else:
+                    ntitle = f"New shift in {area}: {title}"
+                    dist_note = ""
                 _add_notification(
                     conn,
                     stu["id"],
                     "new_job",
-                    f"New shift in {area}: {title}",
-                    f"{store_name} · {jtype_label} ({shift_label}, {shift_days}) · {pay_summary}.",
+                    ntitle,
+                    f"{store_name} · {jtype_label} ({shift_label}, {shift_days}) · {pay_summary}. {dist_note}".strip(),
                     "/student",
                 )
         return JSONResponse({"job": _serialize_job(row)}, status_code=201)

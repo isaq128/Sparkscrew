@@ -438,6 +438,7 @@
                 ${payBadge(job)}
               </div>
               <div class="job-meta-pills">
+                ${job.distance_label ? `<span class="pill ${job.distance_km !== null && job.distance_km <= 3 ? 'pill-green' : job.distance_km !== null && job.distance_km <= 7 ? 'pill-blue' : ''}">${icon('pin')} ${esc(job.distance_label)}</span>` : ''}
                 <span class="pill">${icon('pin')} ${esc(job.area)}</span>
                 <span class="pill">${icon('clock')} ${esc(job.shift_label)}</span>
                 <span class="pill pill-blue">${esc(job.job_type_label)}</span>
@@ -615,7 +616,7 @@
         <div class="flex-between">
           <div>
             <h1>Open shifts in Bengaluru</h1>
-            <p class="small muted mt-8">Filter by neighborhood, pay structure, or shift window.</p>
+            <p class="small muted mt-8">${state.user?.role === 'student' && state.user?.area ? `Sorted nearest to <strong>${esc(state.user.area)}</strong> first.` : 'Filter by neighborhood, pay structure, or shift window.'}</p>
           </div>
           <button class="btn btn-primary btn-sm" id="jobs-post-btn">Post a shift</button>
         </div>
@@ -1018,6 +1019,7 @@
     let body = '';
     if (state.studentTab === 'shifts') {
       body = `
+        ${u.area ? `<div class="small muted" style="margin-bottom:10px;font-weight:600">${icon('pin')} Showing shifts nearest to <strong>${esc(u.area)}</strong> first</div>` : ''}
         <div class="hero-search-card" style="margin-top:0;margin-bottom:20px" id="stu-filter-box">
           <div class="search-input-wrap">${icon('search')}<input id="f-q" placeholder="Search role, store, or skill" value="${esc(state.filters.q)}" /></div>
           <div class="search-input-wrap">${icon('pin')}<select id="f-area">${areaOptions(state.filters.area, true)}</select></div>

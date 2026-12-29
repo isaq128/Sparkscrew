@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 
@@ -62,6 +63,64 @@ BANGALORE_AREAS = [
     "Vijayanagar",
     "Yeshwanthpur",
 ]
+
+# Approximate center coordinates (lat, lon) for Bengaluru areas (zero Maps API cost!)
+AREA_COORDS: dict[str, tuple[float, float]] = {
+    "Indiranagar": (12.9784, 77.6408),
+    "Koramangala": (12.9352, 77.6245),
+    "HSR Layout": (12.9121, 77.6446),
+    "BTM Layout": (12.9166, 77.6101),
+    "Jayanagar": (12.9308, 77.5838),
+    "JP Nagar": (12.9063, 77.5857),
+    "Malleshwaram": (13.0031, 77.5643),
+    "Rajajinagar": (12.9982, 77.5530),
+    "Basavanagudi": (12.9406, 77.5738),
+    "Banashankari": (12.9255, 77.5468),
+    "MG Road / Brigade Rd": (12.9756, 77.6066),
+    "Whitefield": (12.9698, 77.7499),
+    "Marathahalli": (12.9591, 77.6974),
+    "Bellandur": (12.9259, 77.6762),
+    "Hebbal": (13.0358, 77.5970),
+    "Yelahanka": (13.1007, 77.5963),
+    "Electronic City": (12.8452, 77.6602),
+    "Kalyan Nagar / HRBR": (13.0221, 77.6400),
+    "Frazer Town": (12.9968, 77.6130),
+    "RT Nagar": (13.0213, 77.5964),
+    "Vijayanagar": (12.9719, 77.5306),
+    "Yeshwanthpur": (13.0285, 77.5409),
+}
+
+
+def estimate_distance_km(from_area: str, to_area: str) -> float | None:
+    """Returns estimated road distance in km between two Bengaluru neighborhoods."""
+    a = (from_area or "").strip()
+    b = (to_area or "").strip()
+    if not a or not b:
+        return None
+    if a.lower() == b.lower():
+        return 0.5
+    c1 = AREA_COORDS.get(a)
+    c2 = AREA_COORDS.get(b)
+    if not c1 or not c2:
+        return None
+    lat1, lon1 = map(math.radians, c1)
+    lat2, lon2 = map(math.radians, c2)
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+    h = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    straight_km = 2 * 6371.0 * math.asin(min(1.0, math.sqrt(h)))
+    # Approximate city road factor (~1.25x straight-line distance)
+    return round(max(0.5, straight_km * 1.25), 1)
+
+
+def format_distance_label(km: float | None, same_area: bool = False) -> str:
+    if km is None:
+        return ""
+    if same_area or km <= 0.8:
+        return "< 1 km away"
+    if km == int(km):
+        return f"~{int(km)} km away"
+    return f"~{km:.1f} km away"
 
 SKILL_SUGGESTIONS = [
     "Billing & POS",
