@@ -1049,6 +1049,34 @@ async def api_create_job(request: Request):
             "SELECT j.*, 0 AS applicant_count FROM jobs j WHERE j.id = ?",
             (cur.lastrowid,),
         ).fetchone()
+
+        # Notify store owner confirmation + notify all students about the new shift!
+        pay_summary = (
+            "Student decides pay"
+            if pay_type == "student_decides"
+            else f"₹{pay_amount:,} ({pay_type})"
+        )
+        shift_label = f"{_format_time_12h(shift_start)} – {_format_time_12h(shift_end)}"
+        jtype_label = JOB_TYPES.get(job_type, job_type)
+        with transaction(conn):
+            _add_notification(
+                conn,
+                user["id"],
+                "job_posted",
+                f"Shift live: {title}",
+                f"Your {shift_label} shift in {area} is now live ({pay_summary}). Students have been notified.",
+                "/employer",
+            )
+            students = conn.execute("SELECT id FROM users WHERE role = 'student'").fetchall()
+            for stu in students:
+                _add_notification(
+                    conn,
+                    stu["id"],
+                    "new_job",
+                    f"New shift in {area}: {title}",
+                    f"{store_name} · {jtype_label} ({shift_label}, {shift_days}) · {pay_summary}.",
+                    "/student",
+                )
         return JSONResponse({"job": _serialize_job(row)}, status_code=201)
     finally:
         conn.close()
@@ -1101,6 +1129,20 @@ async def api_update_job(request: Request):
             "UPDATE jobs SET status = ?, updated_at = ? WHERE id = ?",
             (status, utc_now(), job_id),
         )
+        if status != job["status"]:
+            applicants = conn.execute(
+                "SELECT student_id FROM applications WHERE job_id = ? AND status NOT IN ('withdrawn', 'declined')",
+                (job_id,),
+            ).fetchall()
+            for ap in applicants:
+                _add_notification(
+                    conn,
+                    ap["student_id"],
+                    "job_status",
+                    f"Shift {status}: {job['title']}",
+                    f"{job['store_name']} marked this shift as '{status}'.",
+                    "/student",
+                )
         row = conn.execute(
             """
             SELECT j.*,
@@ -1315,12 +1357,29 @@ async def api_withdraw_application(request: Request):
         if err:
             return err
         app_id = int(request.path_params["app_id"])
-        cur = conn.execute(
+        existing = conn.execute(
+            """
+            SELECT a.id, j.employer_id, j.title
+            FROM applications a
+            JOIN jobs j ON j.id = a.job_id
+            WHERE a.id = ? AND a.student_id = ? AND a.status != 'withdrawn'
+            """,
+            (app_id, user["id"]),
+        ).fetchone()
+        if not existing:
+            return _json_error("Application not found.", 404)
+        conn.execute(
             "UPDATE applications SET status = 'withdrawn', updated_at = ? WHERE id = ? AND student_id = ?",
             (utc_now(), app_id, user["id"]),
         )
-        if cur.rowcount == 0:
-            return _json_error("Application not found.", 404)
+        _add_notification(
+            conn,
+            existing["employer_id"],
+            "application_withdrawn",
+            f"Application withdrawn: {existing['title']}",
+            f"{user['full_name']} withdrew their application.",
+            "/employer",
+        )
         return JSONResponse({"ok": True})
     finally:
         conn.close()

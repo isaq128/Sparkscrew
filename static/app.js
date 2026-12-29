@@ -106,6 +106,46 @@
     return `<span class="pill pill-amber">Add ID</span>`;
   }
 
+  function jobProgressHtml(app) {
+    const steps = ['Applied', 'Shortlisted', 'ID Check', 'Booked', 'Paid'];
+    if (app.status === 'declined' || app.status === 'withdrawn') {
+      const label = app.status === 'declined' ? 'Not selected' : 'Withdrawn';
+      return `
+        <div class="job-progress">
+          <div class="job-progress-head"><span>Shift progress</span><span style="color:var(--danger)">${esc(label)}</span></div>
+          <div class="job-progress-track"><div class="job-progress-fill closed" style="width:100%"></div></div>
+        </div>
+      `;
+    }
+    let stage = 1;
+    let pct = 20;
+    let stageText = 'Application sent';
+    if (app.status === 'shortlisted') { stage = 2; pct = 40; stageText = 'Shortlisted'; }
+    else if (app.status === 'interview') { stage = 2; pct = 50; stageText = 'Visit store'; }
+    else if (app.status === 'verified') { stage = 3; pct = 65; stageText = 'ID verified in person'; }
+    else if (app.status === 'hired') { stage = 4; pct = 82; stageText = 'Booked / Hired'; }
+    if (app.payment_done_at) { stage = 5; pct = 100; stageText = 'Payment done'; }
+
+    return `
+      <div class="job-progress">
+        <div class="job-progress-head">
+          <span>${esc(stageText)}</span>
+          <span>${esc(pct)}%</span>
+        </div>
+        <div class="job-progress-track">
+          <div class="job-progress-fill ${stage === 5 ? 'done' : ''}" style="width:${pct}%"></div>
+        </div>
+        <div class="job-steps-mini">
+          ${steps.map((lbl, idx) => {
+            const num = idx + 1;
+            const cls = stage === 5 ? 'reached complete' : num < stage ? 'reached' : num === stage ? 'reached current' : '';
+            return `<div class="job-step-dot ${cls}">${esc(lbl)}</div>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
   function toast(msg, kind = 'ok') {
     const root = document.getElementById('toast-root');
     const el = document.createElement('div');
@@ -1001,6 +1041,7 @@
                 ${statusPill(a.status)}
               </div>
               <div class="small muted">${esc(a.shift_label)} · ${esc(a.shift_days)}</div>
+              ${jobProgressHtml(a)}
               ${a.proposed_pay_amount ? `<div class="small">Proposed: <strong>₹${esc(a.proposed_pay_amount)} / ${esc(a.proposed_pay_unit)}</strong></div>` : ''}
               ${a.employer_message ? `<div class="alert alert-green">${esc(a.employer_message)}</div>` : ''}
               ${a.employer_phone ? `<div class="small">Store phone: <a href="tel:${safeUrl(a.employer_phone)}">${esc(a.employer_phone)}</a></div>` : ''}
@@ -1244,6 +1285,7 @@
                   ${idPill(st.id_status)}
                 </div>
                 ${st.desired_hours ? `<div class="small muted">Preferred hours: ${esc(st.desired_hours)}</div>` : ''}
+                ${jobProgressHtml(a)}
                 ${a.payment_done_at ? `<div class="pill pill-green" style="width:fit-content">${icon('check')} Paid ₹${esc(a.paid_amount_inr)}</div>` : ''}
                 ${a.proposed_pay_amount ? `<div class="pill pill-amber" style="width:fit-content">Proposed: ₹${esc(a.proposed_pay_amount)} / ${esc(a.proposed_pay_unit)}</div>` : ''}
                 ${a.note ? `<p class="job-req">${esc(a.note)}</p>` : ''}
@@ -1498,8 +1540,19 @@
       <div class="flex-between" style="margin-bottom:12px"><h3>Alerts</h3><button class="btn btn-ghost btn-sm" id="mark-all-read">Mark all read</button></div>
       <div class="notif-list">${state.notifications.map((n) => `
         <div class="notif-item ${n.is_read ? '' : 'unread'}">
-          <div><strong style="font-size:0.9rem">${esc(n.title)}</strong><div class="small muted mt-8">${esc(n.body)}</div><div class="small muted mt-8">${esc(fmtDate(n.created_at))}</div></div>
-          ${!n.is_read ? `<button class="btn btn-white btn-sm" data-read-notif="${esc(n.id)}">Done</button>` : ''}
+          <div>
+            <div class="flex-gap">
+              <span class="pill ${n.kind === 'new_job' || n.kind === 'job_posted' ? 'pill-green' : n.kind === 'new_application' ? 'pill-blue' : n.kind === 'fee_due' ? 'pill-red' : 'pill-amber'}">${esc(n.kind.replace(/_/g, ' '))}</span>
+              <strong style="font-size:0.9rem">${esc(n.title)}</strong>
+            </div>
+            <div class="small muted mt-8">${esc(n.body)}</div>
+            <div class="small muted mt-8">${esc(fmtDate(n.created_at))}</div>
+          </div>
+          <div class="flex-gap">
+            ${n.kind === 'new_job' && state.user?.role === 'student' ? `<button class="btn btn-primary btn-sm" data-goto-shifts="1">View</button>` : ''}
+            ${n.kind === 'new_application' && state.user?.role === 'employer' ? `<button class="btn btn-primary btn-sm" data-goto-apps="1">Review</button>` : ''}
+            ${!n.is_read ? `<button class="btn btn-white btn-sm" data-read-notif="${esc(n.id)}">Done</button>` : ''}
+          </div>
         </div>
       `).join('')}</div>
     `;
@@ -1507,6 +1560,8 @@
   function bindNotifActions() {
     document.getElementById('mark-all-read')?.addEventListener('click', async () => { await api('/api/notifications/read-all', { method: 'POST' }); loadRouteData(); });
     document.querySelectorAll('[data-read-notif]').forEach((b) => b.addEventListener('click', async () => { await api(`/api/notifications/${b.dataset.readNotif}/read`, { method: 'POST' }); loadRouteData(); }));
+    document.querySelectorAll('[data-goto-shifts]').forEach((b) => b.addEventListener('click', () => { state.studentTab = 'shifts'; loadRouteData(); }));
+    document.querySelectorAll('[data-goto-apps]').forEach((b) => b.addEventListener('click', () => { state.employerTab = 'applicants'; loadRouteData(); }));
   }
 
   // ---------------- SAFETY ----------------

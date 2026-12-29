@@ -379,6 +379,65 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 .progress-fill { height: 100%; background: var(--lime); }
 .progress-fill.full { background: var(--tangerine); }
 
+/* ---------------- Stepped Job Progress Bar ---------------- */
+.job-progress {
+  background: var(--bg);
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  padding: 12px;
+  margin-top: 6px;
+}
+.job-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+.job-progress-track {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1.8px solid var(--ink);
+  overflow: hidden;
+}
+.job-progress-fill {
+  height: 100%;
+  background: var(--lime);
+  transition: width 0.25s ease;
+}
+.job-progress-fill.done { background: var(--mint); }
+.job-progress-fill.closed { background: var(--danger-soft); }
+.job-steps-mini {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  margin-top: 8px;
+  text-align: center;
+}
+.job-step-dot {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.2;
+}
+.job-step-dot::before {
+  content: '';
+  display: block;
+  width: 10px;
+  height: 10px;
+  margin: 0 auto 3px;
+  border-radius: 999px;
+  border: 1.6px solid var(--ink);
+  background: var(--surface);
+}
+.job-step-dot.reached { color: var(--ink); font-weight: 700; }
+.job-step-dot.reached::before { background: var(--lime); }
+.job-step-dot.current::before { background: var(--tangerine); transform: scale(1.18); }
+.job-step-dot.complete::before { background: var(--mint); }
+
 .tile-kicker { font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
 .tile-big-label { font-family: var(--font-display); font-size: 1.35rem; font-weight: 700; line-height: 1.15; }
 
