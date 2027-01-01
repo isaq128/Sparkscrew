@@ -168,9 +168,8 @@ def connect_db(db_path: Path = DB_PATH):
     turso_url = os.environ.get("TURSO_DATABASE_URL", "").strip()
     turso_token = os.environ.get("TURSO_AUTH_TOKEN", "").strip()
     if turso_url and turso_token:
-        conn = TursoConnection(turso_url, turso_token)
-        conn.execute("PRAGMA foreign_keys = ON;")
-        return conn
+        # Shared pooled HTTP client; avoid wasted PRAGMA round-trip on every API request.
+        return TursoConnection(turso_url, turso_token)
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), timeout=10.0, isolation_level=None)

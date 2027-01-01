@@ -12,9 +12,30 @@ from __future__ import annotations
 
 import base64
 import sqlite3
+import threading
 from typing import Any, Iterator
 
 import httpx
+
+# Shared module-level HTTP connection pool — keeps TCP+TLS warm to Turso across requests!
+_SHARED_CLIENTS: dict[float, httpx.Client] = {}
+_CLIENT_LOCK = threading.Lock()
+
+
+def _get_shared_client(timeout: float = 15.0) -> httpx.Client:
+    with _CLIENT_LOCK:
+        client = _SHARED_CLIENTS.get(timeout)
+        if client is None or client.is_closed:
+            client = httpx.Client(
+                timeout=timeout,
+                limits=httpx.Limits(
+                    max_connections=40,
+                    max_keepalive_connections=20,
+                    keepalive_expiry=60.0,
+                ),
+            )
+            _SHARED_CLIENTS[timeout] = client
+        return client
 
 
 def _normalize_turso_url(raw_url: str) -> str:
@@ -152,8 +173,8 @@ class TursoConnection:
             "Authorization": f"Bearer {auth_token.strip()}",
             "Content-Type": "application/json",
         }
-        self._client = client or httpx.Client(timeout=timeout)
-        self._owns_client = client is None
+        self._client = client or _get_shared_client(timeout)
+        self._owns_client = False
         self._baton: str | None = None
         self._in_tx = False
 
@@ -210,6 +231,35 @@ class TursoConnection:
         lastrowid = int(last_id_raw) if last_id_raw is not None else None
         rowcount = int(exec_res.get("affected_row_count") or 0)
         return TursoCursor(decoded_rows, lastrowid=lastrowid, rowcount=rowcount)
+
+    def execute_batch(
+        self,
+        items: list[tuple[str, tuple[Any, ...] | list[Any]]],
+        close_after: bool = False,
+    ) -> list[TursoCursor]:
+        """Execute multiple parameterized statements in ONE single HTTP round-trip."""
+        reqs = []
+        for sql, params in items:
+            stmt: dict[str, Any] = {"sql": sql.strip()}
+            if params:
+                stmt["args"] = [_encode_arg(p) for p in params]
+            reqs.append({"type": "execute", "stmt": stmt})
+        results = self._pipeline(reqs, close_after=close_after)
+        cursors: list[TursoCursor] = []
+        for item in results[: len(items)]:
+            exec_res = item["response"]["result"]
+            cols_meta = exec_res.get("cols") or []
+            cols = [c.get("name", "") for c in cols_meta]
+            col_map = {name: i for i, name in enumerate(cols)}
+            decoded_rows = [
+                TursoRow(cols, col_map, [_decode_cell(cell) for cell in row])
+                for row in (exec_res.get("rows") or [])
+            ]
+            last_id_raw = exec_res.get("last_insert_rowid")
+            lastrowid = int(last_id_raw) if last_id_raw is not None else None
+            rowcount = int(exec_res.get("affected_row_count") or 0)
+            cursors.append(TursoCursor(decoded_rows, lastrowid=lastrowid, rowcount=rowcount))
+        return cursors
 
     def executescript(self, script: str) -> None:
         stmts = [

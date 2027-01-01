@@ -218,11 +218,16 @@ def _decrypt_user_id_masked(row: sqlite3.Row) -> str:
         return ""
 
 
-def _serialize_self_user(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
-    unread = conn.execute(
-        "SELECT COUNT(*) AS c FROM notifications WHERE user_id = ? AND is_read = 0",
-        (row["id"],),
-    ).fetchone()["c"]
+def _serialize_self_user(
+    conn: sqlite3.Connection, row: sqlite3.Row, unread_override: int | None = None
+) -> dict[str, Any]:
+    if unread_override is not None:
+        unread = unread_override
+    else:
+        unread = conn.execute(
+            "SELECT COUNT(*) AS c FROM notifications WHERE user_id = ? AND is_read = 0",
+            (row["id"],),
+        ).fetchone()["c"]
     phone = _decrypt_user_phone(row)
     return {
         "id": row["id"],
@@ -435,18 +440,42 @@ async def api_meta(request: Request):
 async def api_stats(request: Request):
     conn = _db(request)
     try:
-        cap = get_student_cap(conn)
-        student_count = get_student_count(conn)
-        waitlist_count = conn.execute("SELECT COUNT(*) AS c FROM waitlist").fetchone()["c"]
-        user, _ = _get_session(request, conn)
-        open_jobs = (
-            conn.execute("SELECT COUNT(*) AS c FROM jobs WHERE status = 'open'").fetchone()["c"]
-            if user
-            else None
-        )
-        employer_count = conn.execute(
-            "SELECT COUNT(*) AS c FROM users WHERE role = 'employer'"
-        ).fetchone()["c"]
+        token = request.cookies.get(COOKIE_NAME)
+        if hasattr(conn, "execute_batch"):
+            stmts = [
+                ("SELECT value FROM settings WHERE key = 'student_cap'", ()),
+                ("SELECT COUNT(*) AS c FROM users WHERE role = 'student'", ()),
+                ("SELECT COUNT(*) AS c FROM waitlist", ()),
+                ("SELECT COUNT(*) AS c FROM users WHERE role = 'employer'", ()),
+                ("SELECT COUNT(*) AS c FROM jobs WHERE status = 'open'", ()),
+            ]
+            if token:
+                stmts.append(
+                    (
+                        "SELECT 1 AS ok FROM sessions WHERE token_hash = ? AND expires_at > ? LIMIT 1",
+                        (hash_token(token), utc_now()),
+                    )
+                )
+            cursors = conn.execute_batch(stmts, close_after=True)
+            cap_row = cursors[0].fetchone()
+            cap = int(cap_row["value"]) if cap_row else DEFAULT_STUDENT_CAP
+            student_count = int(cursors[1].fetchone()["c"])
+            waitlist_count = int(cursors[2].fetchone()["c"])
+            employer_count = int(cursors[3].fetchone()["c"])
+            open_jobs = int(cursors[4].fetchone()["c"]) if (token and cursors[5].fetchone()) else None
+        else:
+            cap = get_student_cap(conn)
+            student_count = get_student_count(conn)
+            waitlist_count = int(conn.execute("SELECT COUNT(*) AS c FROM waitlist").fetchone()["c"])
+            employer_count = int(
+                conn.execute("SELECT COUNT(*) AS c FROM users WHERE role = 'employer'").fetchone()["c"]
+            )
+            user, _ = _get_session(request, conn)
+            open_jobs = (
+                int(conn.execute("SELECT COUNT(*) AS c FROM jobs WHERE status = 'open'").fetchone()["c"])
+                if user
+                else None
+            )
         return JSONResponse(
             {
                 "student_count": student_count,
@@ -454,9 +483,9 @@ async def api_stats(request: Request):
                 "spots_left": max(0, cap - student_count),
                 "cap_reached": student_count >= cap,
                 "waitlist_open": student_count >= cap,
-                "waitlist_count": int(waitlist_count),
-                "open_jobs_count": int(open_jobs) if open_jobs is not None else None,
-                "employer_count": int(employer_count),
+                "waitlist_count": waitlist_count,
+                "open_jobs_count": open_jobs,
+                "employer_count": employer_count,
                 "waitlist_fee_inr": WAITLIST_FEE_INR,
                 "success_fee_percent": SUCCESS_FEE_PERCENT,
             }
@@ -621,17 +650,60 @@ async def api_login(request: Request):
         if not row or not verify_password(password, row["password_hash"]):
             return _json_error("Invalid email or password.", 401, "INVALID_CREDENTIALS")
 
-        with transaction(conn):
-            tmp = JSONResponse({})
-            csrf = _create_session_cookie(conn, row["id"], tmp)
-            _log_audit(conn, row["id"], row["role"], "login", target_user_id=row["id"])
-            final = JSONResponse(
-                {"user": _serialize_self_user(conn, row), "csrf_token": csrf}, status_code=200
+        raw_tok = generate_session_token()
+        csrf = generate_csrf_token()
+        now = utc_now()
+        expires = (datetime.now(timezone.utc) + timedelta(hours=SESSION_TTL_HOURS)).replace(
+            microsecond=0
+        ).isoformat()
+        tok_hash = hash_token(raw_tok)
+
+        # Single round-trip session create + audit log + unread count on Turso!
+        if hasattr(conn, "execute_batch"):
+            cursors = conn.execute_batch(
+                [
+                    (
+                        "INSERT INTO sessions (token_hash, user_id, csrf_token, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (tok_hash, row["id"], csrf, expires, now),
+                    ),
+                    (
+                        "INSERT INTO audit_logs (actor_user_id, actor_role, action, target_user_id, target_application_id, details, created_at) VALUES (?, ?, 'login', ?, NULL, '', ?)",
+                        (row["id"], row["role"], row["id"], now),
+                    ),
+                    (
+                        "SELECT COUNT(*) AS c FROM notifications WHERE user_id = ? AND is_read = 0",
+                        (row["id"],),
+                    ),
+                ],
+                close_after=True,
             )
-            for k, v in tmp.raw_headers:
-                if k.lower() == b"set-cookie":
-                    final.raw_headers.append((k, v))
-            return final
+            unread = int(cursors[2].fetchone()["c"])
+        else:
+            conn.execute(
+                "INSERT INTO sessions (token_hash, user_id, csrf_token, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
+                (tok_hash, row["id"], csrf, expires, now),
+            )
+            _log_audit(conn, row["id"], row["role"], "login", target_user_id=row["id"])
+            unread = int(
+                conn.execute(
+                    "SELECT COUNT(*) AS c FROM notifications WHERE user_id = ? AND is_read = 0",
+                    (row["id"],),
+                ).fetchone()["c"]
+            )
+
+        user_payload = _serialize_self_user(conn, row, unread_override=unread)
+
+        final = JSONResponse({"user": user_payload, "csrf_token": csrf}, status_code=200)
+        final.set_cookie(
+            key=COOKIE_NAME,
+            value=raw_tok,
+            max_age=SESSION_TTL_HOURS * 3600,
+            httponly=True,
+            samesite="lax",
+            secure=FORCE_SECURE_COOKIE,
+            path="/",
+        )
+        return final
     finally:
         conn.close()
 

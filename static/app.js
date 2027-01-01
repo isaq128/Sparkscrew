@@ -193,7 +193,10 @@
     state.route = clean;
     window.scrollTo({ top: 0 });
     render();
-    loadRouteData();
+    // Skip extra network call for static/auth routes that don't need fresh DB lists
+    if (clean === '/student' || clean === '/employer' || clean === '/admin' || (clean === '/jobs' && state.user)) {
+      loadRouteData();
+    }
   }
   window.addEventListener('popstate', () => {
     state.route = ROUTES.includes(window.location.pathname) ? window.location.pathname : '/';
@@ -217,18 +220,21 @@
     render();
     await loadRouteData();
     if (state.pollTimer) clearInterval(state.pollTimer);
-    state.pollTimer = setInterval(pollCounters, 20000);
+    state.pollTimer = setInterval(pollCounters, 30000);
   }
 
   async function pollCounters() {
+    if (document.hidden) return;
     try {
-      state.stats = await api('/api/stats');
       if (state.user) {
-        const me = await api('/api/auth/me');
+        const [stats, me] = await Promise.all([api('/api/stats'), api('/api/auth/me')]);
+        state.stats = stats;
         const prev = state.user.unread_notifications || 0;
         state.user = me.user;
         state.csrf = me.csrf_token;
         if (state.user && state.user.unread_notifications > prev) { toast('New notification received.'); renderTopbar(); }
+      } else {
+        state.stats = await api('/api/stats');
       }
     } catch { /* silent */ }
   }
@@ -236,10 +242,11 @@
   async function loadRouteData() {
     try {
       if (state.route === '/jobs' && state.user) await fetchJobs();
-      if (state.route === '/student' && state.user?.role === 'student' && state.studentTab === 'shifts') await fetchJobs();
       if (state.route === '/student' && state.user?.role === 'student') {
         state.profileSkills = [...(state.user.skills || [])];
-        const [apps, notifs] = await Promise.all([api('/api/student/applications'), api('/api/notifications')]);
+        const reqs = [api('/api/student/applications'), api('/api/notifications')];
+        if (state.studentTab === 'shifts') reqs.push(fetchJobs());
+        const [apps, notifs] = await Promise.all(reqs);
         state.studentApps = apps.applications;
         state.notifications = notifs.notifications;
         state.user.unread_notifications = notifs.unread_count;
@@ -301,9 +308,22 @@
     `;
     document.querySelectorAll('#topbar [data-nav]').forEach((el) => el.addEventListener('click', () => navigate(el.dataset.nav)));
     document.getElementById('logout-btn')?.addEventListener('click', async () => {
-      await api('/api/auth/logout', { method: 'POST' });
+      try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
       state.user = null;
       state.csrf = null;
+      state.jobs = [];
+      state.filters = { q: '', area: '', job_type: '', pay_type: '', shift_window: '' };
+      state.studentTab = 'shifts';
+      state.employerTab = 'applicants';
+      state.studentApps = [];
+      state.employerJobs = [];
+      state.employerApps = [];
+      state.notifications = [];
+      state.auditLogs = [];
+      state.adminData = null;
+      state.profileSkills = [];
+      state.jobSkills = [];
+      api('/api/stats').then((st) => { state.stats = st; }).catch(() => {});
       navigate('/');
     });
     document.getElementById('open-alerts')?.addEventListener('click', () => {
@@ -833,29 +853,31 @@
               <div class="alert alert-amber">All ${esc(s.student_cap)} free student spots are taken. Join the priority waitlist for Batch 2.</div>
               <button class="btn btn-primary btn-block mt-16" data-nav="/waitlist">Join waitlist</button>
             ` : isSignup ? `
-              <form id="signup-form" class="form-grid">
+              <form id="signup-form" class="form-grid" novalidate>
                 <div class="form-row">
-                  <div class="field"><label>Full name</label><input class="input" id="su-name" required /></div>
-                  <div class="field"><label>Phone (encrypted)</label><input class="input" id="su-phone" placeholder="98450 12345" /></div>
+                  <div class="field"><label>Full name</label><input class="input" id="su-name" autocomplete="name" required /></div>
+                  <div class="field"><label>Phone (encrypted)</label><input class="input" id="su-phone" type="tel" autocomplete="tel" placeholder="98450 12345" /></div>
                 </div>
                 ${state.authRole === 'employer'
-                  ? `<div class="field"><label>Store / business name</label><input class="input" id="su-biz" required /></div>`
+                  ? `<div class="field"><label>Store / business name</label><input class="input" id="su-biz" autocomplete="organization" required /></div>`
                   : `<div class="form-row">
                       <div class="field"><label>College (optional)</label><input class="input" id="su-college" /></div>
                       <div class="field"><label>Desired hours (optional)</label><input class="input" id="su-hours" placeholder="7–11 PM" /></div>
                     </div>`}
                 <div class="field"><label>Bengaluru area</label><select class="select" id="su-area" required>${areaOptions('')}</select></div>
                 <div class="form-row">
-                  <div class="field"><label>Email</label><input class="input" type="email" id="su-email" required /></div>
-                  <div class="field"><label>Password (8+ chars)</label><input class="input" type="password" id="su-pw" minlength="8" required /></div>
+                  <div class="field"><label>Email</label><input class="input" type="email" id="su-email" autocomplete="email" required /></div>
+                  <div class="field"><label>Password (8+ chars)</label><div class="pw-wrap"><input class="input" type="password" id="su-pw" autocomplete="new-password" minlength="8" required /><button type="button" class="pw-toggle" data-toggle-pw="su-pw">Show</button></div></div>
                 </div>
-                <button type="submit" class="btn btn-primary btn-block mt-8">${state.authRole === 'employer' ? 'Create store account' : `Claim free spot (${esc(s.spots_left)} left)`}</button>
+                <div id="auth-error"></div>
+                <button type="submit" class="btn btn-primary btn-block mt-8" id="signup-submit">${state.authRole === 'employer' ? 'Create store account' : `Claim free spot (${esc(s.spots_left)} left)`}</button>
               </form>
             ` : `
-              <form id="login-form" class="form-grid mt-16">
-                <div class="field"><label>Email</label><input class="input" type="email" id="li-email" required /></div>
-                <div class="field"><label>Password</label><input class="input" type="password" id="li-pw" required /></div>
-                <button type="submit" class="btn btn-primary btn-block mt-8">Log in</button>
+              <form id="login-form" class="form-grid mt-16" novalidate>
+                <div class="field"><label>Email</label><input class="input" type="email" id="li-email" autocomplete="email" required /></div>
+                <div class="field"><label>Password</label><div class="pw-wrap"><input class="input" type="password" id="li-pw" autocomplete="current-password" required /><button type="button" class="pw-toggle" data-toggle-pw="li-pw">Show</button></div></div>
+                <div id="auth-error"></div>
+                <button type="submit" class="btn btn-primary btn-block mt-8" id="login-submit">Log in</button>
               </form>
             `}
             <p class="small muted mt-16" style="text-align:center">
@@ -880,31 +902,66 @@
 
   function bindAuth(mode) {
     document.querySelectorAll('[data-role]').forEach((b) => b.addEventListener('click', () => { state.authRole = b.dataset.role; render(); }));
+    document.querySelectorAll('[data-toggle-pw]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const inp = document.getElementById(btn.dataset.togglePw);
+        if (!inp) return;
+        const show = inp.type === 'password';
+        inp.type = show ? 'text' : 'password';
+        btn.textContent = show ? 'Hide' : 'Show';
+      })
+    );
+    const setErr = (msg) => {
+      const slot = document.getElementById('auth-error');
+      if (slot) slot.innerHTML = msg ? `<div class="alert" style="background:var(--danger-soft);color:var(--danger)">${esc(msg)}</div>` : '';
+    };
     if (mode === 'login') {
       document.getElementById('login-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        setErr('');
+        const email = document.getElementById('li-email').value.trim();
+        const password = document.getElementById('li-pw').value;
+        if (!email || !password) { setErr('Please enter both your email and password.'); return; }
+        const btn = document.getElementById('login-submit');
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> Logging in...';
         try {
           const res = await api('/api/auth/login', {
             method: 'POST',
-            json: { email: document.getElementById('li-email').value.trim(), password: document.getElementById('li-pw').value },
+            json: { email, password },
           });
           state.user = res.user;
           state.csrf = res.csrf_token;
+          api('/api/stats').then((st) => { state.stats = st; }).catch(() => {});
           navigate(res.user.role === 'employer' ? '/employer' : res.user.role === 'admin' ? '/admin' : '/student');
-        } catch (err) { toast(err.message, 'err'); }
+        } catch (err) {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+          setErr(err.message);
+        }
       });
     } else {
       document.getElementById('signup-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const payload = {
-          role: state.authRole,
-          full_name: document.getElementById('su-name').value.trim(),
-          phone: document.getElementById('su-phone').value.trim(),
-          area: document.getElementById('su-area').value,
-          email: document.getElementById('su-email').value.trim(),
-          password: document.getElementById('su-pw').value,
-        };
-        if (state.authRole === 'employer') payload.business_name = document.getElementById('su-biz').value.trim();
+        setErr('');
+        const full_name = document.getElementById('su-name').value.trim();
+        const phone = document.getElementById('su-phone').value.trim();
+        const area = document.getElementById('su-area').value;
+        const email = document.getElementById('su-email').value.trim();
+        const password = document.getElementById('su-pw').value;
+        const business_name = state.authRole === 'employer' ? document.getElementById('su-biz').value.trim() : '';
+        if (full_name.length < 2) { setErr('Please enter your full name.'); return; }
+        if (state.authRole === 'employer' && business_name.length < 2) { setErr('Please enter your store or business name.'); return; }
+        if (!area) { setErr('Please select your Bengaluru area.'); return; }
+        if (!email || !email.includes('@')) { setErr('Please enter a valid email address.'); return; }
+        if (password.length < 8) { setErr('Password must be at least 8 characters.'); return; }
+        const btn = document.getElementById('signup-submit');
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> Creating account...';
+        const payload = { role: state.authRole, full_name, phone, area, email, password };
+        if (state.authRole === 'employer') payload.business_name = business_name;
         else {
           payload.college = document.getElementById('su-college').value.trim();
           payload.desired_hours = document.getElementById('su-hours').value.trim();
@@ -913,11 +970,13 @@
           const res = await api('/api/auth/register', { method: 'POST', json: payload });
           state.user = res.user;
           state.csrf = res.csrf_token;
-          state.stats = await api('/api/stats');
+          api('/api/stats').then((st) => { state.stats = st; }).catch(() => {});
           navigate(state.authRole === 'employer' ? '/employer' : '/student');
         } catch (err) {
-          if (err.code === 'CAP_REACHED') { state.stats = await api('/api/stats'); navigate('/waitlist'); }
-          toast(err.message, 'err');
+          btn.disabled = false;
+          btn.innerHTML = orig;
+          if (err.code === 'CAP_REACHED') { state.stats = await api('/api/stats'); navigate('/waitlist'); return; }
+          setErr(err.message);
         }
       });
     }

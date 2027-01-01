@@ -253,7 +253,31 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 }
 .btn:hover { text-decoration: none; transform: translate(-1px, -1px); box-shadow: 4px 4px 0px var(--ink); }
 .btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0px var(--ink); }
-.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn:disabled { opacity: 0.65; cursor: not-allowed; transform: none; box-shadow: var(--shadow-xs); }
+.pw-wrap { position: relative; display: flex; align-items: center; }
+.pw-wrap .input { padding-right: 64px; }
+.pw-toggle {
+  position: absolute;
+  right: 8px;
+  border: 1.5px solid var(--ink);
+  background: var(--butter-soft);
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2.2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 999px;
+  display: inline-block;
+  animation: spin 0.65s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
 .btn-primary { background: var(--lime); color: var(--ink); }
 .btn-ink { background: var(--ink); color: var(--lime); }
 .btn-white { background: #FFFFFF; color: var(--ink); }
