@@ -38,6 +38,8 @@
     profileSkills: [],
     jobSkills: [],
     pollTimer: null,
+    lastLoaded: { student: 0, employer: 0, admin: 0, jobs: 0 },
+    searchTimer: null,
   };
 
   const ICONS = {
@@ -193,9 +195,11 @@
     state.route = clean;
     window.scrollTo({ top: 0 });
     render();
-    // Skip extra network call for static/auth routes that don't need fresh DB lists
+    // Skip extra network call for static/auth routes; refresh data silently if already loaded
     if (clean === '/student' || clean === '/employer' || clean === '/admin' || (clean === '/jobs' && state.user)) {
-      loadRouteData();
+      const key = clean === '/student' ? 'student' : clean === '/employer' ? 'employer' : clean === '/admin' ? 'admin' : 'jobs';
+      const isFresh = Date.now() - state.lastLoaded[key] <= 15000;
+      if (!isFresh) loadRouteData({ silent: state.lastLoaded[key] > 0 });
     }
   }
   window.addEventListener('popstate', () => {
@@ -239,9 +243,31 @@
     } catch { /* silent */ }
   }
 
-  async function loadRouteData() {
+  function switchStudentTab(tab) {
+    if (state.studentTab === tab) return;
+    state.studentTab = tab;
+    render();
+    if ((tab === 'shifts' || tab === 'apps' || tab === 'notifications') && Date.now() - state.lastLoaded.student > 15000) {
+      loadRouteData({ silent: true });
+    }
+  }
+
+  function switchEmployerTab(tab) {
+    if (state.employerTab === tab) return;
+    state.employerTab = tab;
+    render();
+    if (tab !== 'post' && Date.now() - state.lastLoaded.employer > 15000) {
+      loadRouteData({ silent: true });
+    }
+  }
+
+  async function loadRouteData(opts = {}) {
+    const startRoute = state.route;
     try {
-      if (state.route === '/jobs' && state.user) await fetchJobs();
+      if (state.route === '/jobs' && state.user) {
+        await fetchJobs();
+        state.lastLoaded.jobs = Date.now();
+      }
       if (state.route === '/student' && state.user?.role === 'student') {
         state.profileSkills = [...(state.user.skills || [])];
         const reqs = [api('/api/student/applications'), api('/api/notifications')];
@@ -250,6 +276,7 @@
         state.studentApps = apps.applications;
         state.notifications = notifs.notifications;
         state.user.unread_notifications = notifs.unread_count;
+        state.lastLoaded.student = Date.now();
       }
       if (state.route === '/employer' && state.user?.role === 'employer') {
         const [jobs, apps, notifs, audit] = await Promise.all([
@@ -260,14 +287,25 @@
         state.notifications = notifs.notifications;
         state.user.unread_notifications = notifs.unread_count;
         state.auditLogs = audit.logs;
+        state.lastLoaded.employer = Date.now();
       }
       if (state.route === '/admin' && state.user?.role === 'admin') {
         const [ov, audit] = await Promise.all([api('/api/admin/overview'), api('/api/audit-logs')]);
         state.adminData = ov;
         state.auditLogs = audit.logs;
+        state.lastLoaded.admin = Date.now();
       }
-    } catch (e) { toast(e.message, 'err'); }
-    render();
+    } catch (e) {
+      if (!opts.silent) toast(e.message, 'err');
+    }
+    if (state.route === startRoute) {
+      // Avoid interrupting a user actively typing in Post a Shift, Profile, or ID Vault forms
+      const typingForm = opts.silent && (
+        (state.route === '/employer' && state.employerTab === 'post') ||
+        (state.route === '/student' && (state.studentTab === 'profile' || state.studentTab === 'idvault'))
+      );
+      if (!typingForm) render();
+    }
   }
 
   async function fetchJobs() {
@@ -323,13 +361,18 @@
       state.adminData = null;
       state.profileSkills = [];
       state.jobSkills = [];
+      state.lastLoaded = { student: 0, employer: 0, admin: 0, jobs: 0 };
       api('/api/stats').then((st) => { state.stats = st; }).catch(() => {});
       navigate('/');
     });
     document.getElementById('open-alerts')?.addEventListener('click', () => {
-      if (state.user.role === 'student') { state.studentTab = 'notifications'; navigate('/student'); }
-      else if (state.user.role === 'employer') { state.employerTab = 'notifications'; navigate('/employer'); }
-      else navigate('/admin');
+      if (state.user.role === 'student') {
+        if (state.route === '/student') switchStudentTab('notifications');
+        else { state.studentTab = 'notifications'; navigate('/student'); }
+      } else if (state.user.role === 'employer') {
+        if (state.route === '/employer') switchEmployerTab('notifications');
+        else { state.employerTab = 'notifications'; navigate('/employer'); }
+      } else navigate('/admin');
     });
   }
 
@@ -1214,8 +1257,22 @@
   }
 
   function bindStudent() {
-    document.querySelectorAll('[data-student-tab]').forEach((b) => b.addEventListener('click', () => { state.studentTab = b.dataset.studentTab; loadRouteData(); }));
-    document.getElementById('f-q')?.addEventListener('input', async (e) => { state.filters.q = e.target.value.trim(); await fetchJobs(); render(); });
+    document.querySelectorAll('[data-student-tab]').forEach((b) =>
+      b.addEventListener('click', () => switchStudentTab(b.dataset.studentTab))
+    );
+    document.getElementById('f-q')?.addEventListener('input', (e) => {
+      state.filters.q = e.target.value.trim();
+      if (state.searchTimer) clearTimeout(state.searchTimer);
+      state.searchTimer = setTimeout(async () => {
+        const pos = document.getElementById('f-q')?.selectionStart;
+        await fetchJobs();
+        if (state.route === '/student' && state.studentTab === 'shifts') {
+          render();
+          const inp = document.getElementById('f-q');
+          if (inp) { inp.focus(); if (pos != null) inp.setSelectionRange(pos, pos); }
+        }
+      }, 220);
+    });
     document.getElementById('f-area')?.addEventListener('change', async (e) => { state.filters.area = e.target.value; await fetchJobs(); render(); });
     document.getElementById('f-pay')?.addEventListener('change', async (e) => { state.filters.pay_type = e.target.value; await fetchJobs(); render(); });
     document.getElementById('clear-filters-empty')?.addEventListener('click', async () => { state.filters = { q: '', area: '', job_type: '', pay_type: '', shift_window: '' }; await fetchJobs(); render(); });
@@ -1436,7 +1493,9 @@
   }
 
   function bindEmployer() {
-    document.querySelectorAll('[data-emp-tab]').forEach((b) => b.addEventListener('click', () => { state.employerTab = b.dataset.empTab; loadRouteData(); }));
+    document.querySelectorAll('[data-emp-tab]').forEach((b) =>
+      b.addEventListener('click', () => switchEmployerTab(b.dataset.empTab))
+    );
     bindNotifActions();
     const pt = document.getElementById('pj-pay-type');
     pt?.addEventListener('change', () => {
@@ -1619,10 +1678,24 @@
     `;
   }
   function bindNotifActions() {
-    document.getElementById('mark-all-read')?.addEventListener('click', async () => { await api('/api/notifications/read-all', { method: 'POST' }); loadRouteData(); });
-    document.querySelectorAll('[data-read-notif]').forEach((b) => b.addEventListener('click', async () => { await api(`/api/notifications/${b.dataset.readNotif}/read`, { method: 'POST' }); loadRouteData(); }));
-    document.querySelectorAll('[data-goto-shifts]').forEach((b) => b.addEventListener('click', () => { state.studentTab = 'shifts'; loadRouteData(); }));
-    document.querySelectorAll('[data-goto-apps]').forEach((b) => b.addEventListener('click', () => { state.employerTab = 'applicants'; loadRouteData(); }));
+    document.getElementById('mark-all-read')?.addEventListener('click', async () => {
+      state.notifications.forEach((n) => { n.is_read = true; });
+      if (state.user) state.user.unread_notifications = 0;
+      render();
+      try { await api('/api/notifications/read-all', { method: 'POST' }); } catch (e) { toast(e.message, 'err'); loadRouteData({ silent: true }); }
+    });
+    document.querySelectorAll('[data-read-notif]').forEach((b) => b.addEventListener('click', async () => {
+      const id = Number(b.dataset.readNotif);
+      const item = state.notifications.find((n) => n.id === id);
+      if (item && !item.is_read) {
+        item.is_read = true;
+        if (state.user) state.user.unread_notifications = Math.max(0, (state.user.unread_notifications || 1) - 1);
+      }
+      render();
+      try { await api(`/api/notifications/${id}/read`, { method: 'POST' }); } catch (e) { toast(e.message, 'err'); loadRouteData({ silent: true }); }
+    }));
+    document.querySelectorAll('[data-goto-shifts]').forEach((b) => b.addEventListener('click', () => switchStudentTab('shifts')));
+    document.querySelectorAll('[data-goto-apps]').forEach((b) => b.addEventListener('click', () => switchEmployerTab('applicants')));
   }
 
   // ---------------- SAFETY ----------------
